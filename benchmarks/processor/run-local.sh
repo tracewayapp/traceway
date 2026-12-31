@@ -3,7 +3,7 @@ set -euo pipefail
 
 cd "$(dirname "$0")"
 
-IMPLS="${IMPLS:-honeycomb traceway-oxc-mem traceway-oxc-disk traceway-goja-mem traceway-goja-disk}"
+IMPLS="${IMPLS:-honeycomb traceway-oxc-mem traceway-oxc-disk traceway-scan-mem traceway-scan-disk}"
 SCENARIOS="${SCENARIOS:-hot churn oom}"
 CHURN_ENTRIES="${CHURN_ENTRIES:-512}"
 PAD_KB="${PAD_KB:-256}"
@@ -40,7 +40,7 @@ build_all() {
   (cd loadgen && go mod tidy >/dev/null 2>&1; go build -o loadgen .)
   (cd corpusgen && go build -o corpusgen .)
 
-  if echo "$IMPLS" | grep -qE 'oxc|goja|(^| )honeycomb( |$)' && [ ! -f ../../testing/symbolication/node-app/dist/app.mjs ]; then
+  if echo "$IMPLS" | grep -qE 'oxc|scan|(^| )honeycomb( |$)' && [ ! -f ../../testing/symbolication/node-app/dist/app.mjs ]; then
     (cd ../../testing/symbolication/node-app && npm install && npm run build)
   fi
 }
@@ -79,8 +79,8 @@ impl_env() {
     honeycomb) echo "BIN=./build-honeycomb/otelcol-bench-honeycomb CFG=config-honeycomb.yaml PARSER= DISK= LANG=js" ;;
     traceway-oxc-mem)   echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER=oxc DISK= LANG=js" ;;
     traceway-oxc-disk)  echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER=oxc DISK=1 LANG=js" ;;
-    traceway-goja-mem)  echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER=goja DISK= LANG=js" ;;
-    traceway-goja-disk) echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER=goja DISK=1 LANG=js" ;;
+    traceway-scan-mem)  echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER=scan DISK= LANG=js" ;;
+    traceway-scan-disk) echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER=scan DISK=1 LANG=js" ;;
     traceway-dart-mem)  echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER= DISK= LANG=dart" ;;
     traceway-dart-disk) echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER= DISK=1 LANG=dart" ;;
     traceway-ios-mem)   echo "BIN=./build-traceway/otelcol-bench-traceway CFG=config-traceway.yaml PARSER= DISK= LANG=ios" ;;
@@ -129,7 +129,7 @@ run_one() {
 
   local cache_dir=""
   [ -n "$DISK" ] && cache_dir=$(mktemp -d)
-  STORE_PATH="$store" CACHE_DIR="$cache_dir" CACHE_SIZE="$cachesize" SYMB_PARSER="${PARSER:-goja}" \
+  STORE_PATH="$store" CACHE_DIR="$cache_dir" CACHE_SIZE="$cachesize" SYMB_PARSER="${PARSER:-scan}" \
     DRAIN_ENDPOINT=http://127.0.0.1:9319 \
     "$BIN" --config "$CFG" > "$outdir/collector.log" 2>&1 &
   local col_pid=$!

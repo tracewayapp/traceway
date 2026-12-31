@@ -48,6 +48,12 @@ type pool struct {
 	inserts chan models.SessionRecording
 
 	storage storer
+	insert  func(context.Context, []models.SessionRecording) error
+
+	jobsMu    sync.RWMutex
+	closed    bool
+	uploaders sync.WaitGroup
+	done      chan struct{}
 
 	inFlight atomic.Int64
 	uploaded atomic.Uint64
@@ -87,6 +93,7 @@ func Start(ctx context.Context) {
 		jobs:    make(chan Job, queueSize),
 		inserts: make(chan models.SessionRecording, insertBatchSize),
 		storage: storage.Store,
+		insert:  telemetry.SessionRecordingRepository.InsertAsync,
 	}
 	singleton.start(ctx)
 
@@ -105,18 +112,52 @@ func Enqueue(j Job) {
 }
 
 func (p *pool) start(ctx context.Context) {
+	p.done = make(chan struct{})
 	for i := 0; i < p.workers; i++ {
-		go p.worker(ctx)
+		p.uploaders.Go(func() { p.worker(ctx) })
 	}
 	go p.metricsLoop(ctx)
-	go p.batcher(ctx)
+	go func() {
+		defer close(p.done)
+		p.batcher(ctx)
+	}()
+}
+
+// Drain closes the queue to new jobs, then waits for the last upload and
+// its metadata. The caller runs this within the shutdown worker budget.
+func Drain() {
+	if singleton != nil {
+		singleton.drain()
+	}
+}
+
+func (p *pool) drain() {
+	p.jobsMu.Lock()
+	if !p.closed {
+		p.closed = true
+		close(p.jobs)
+		p.jobsMu.Unlock()
+		p.uploaders.Wait()
+		close(p.inserts)
+	} else {
+		p.jobsMu.Unlock()
+	}
+	<-p.done
 }
 
 func (p *pool) enqueue(j Job) {
+	p.jobsMu.RLock()
+	if p.closed || p.workers == 0 {
+		p.jobsMu.RUnlock()
+		p.dropped.Add(1)
+		return
+	}
 	select {
 	case p.jobs <- j:
+		p.jobsMu.RUnlock()
 		return
 	default:
+		p.jobsMu.RUnlock()
 	}
 
 	p.dropped.Add(1)
@@ -195,7 +236,7 @@ func (p *pool) batcher(ctx context.Context) {
 		if len(batch) == 0 {
 			return
 		}
-		if err := telemetry.SessionRecordingRepository.InsertAsync(ctx, batch); err != nil {
+		if err := p.insert(ctx, batch); err != nil {
 			p.failed.Add(uint64(len(batch)))
 			traceway.CaptureException(traceway.NewStackTraceErrorf("failed to insert batch of %d session recording rows: %w", len(batch), err))
 		}
@@ -246,6 +287,8 @@ func (p *pool) metricsLoop(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
+			return
+		case <-p.done:
 			return
 		case <-ticker.C:
 			curUploaded := p.uploaded.Load()

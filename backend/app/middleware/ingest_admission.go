@@ -5,6 +5,7 @@ import (
 	"os"
 	"runtime"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -130,7 +131,49 @@ var ingestAdmission = sync.OnceValue(func() gin.HandlerFunc {
 })
 
 func IngestAdmission(c *gin.Context) {
-	ingestAdmission()(c)
+	activeIngest.run(c, ingestAdmission())
+}
+
+// Keep the gate until the handler has published its report hooks. The
+// self-monitoring exporter still needs to post to this listener on shutdown.
+type ingestDrain struct {
+	mu       sync.RWMutex
+	stopping bool
+	selfAuth string
+}
+
+var activeIngest ingestDrain
+
+func InitIngestDrain(selfToken string) {
+	if selfToken != "" {
+		activeIngest.selfAuth = "Bearer " + selfToken
+	}
+}
+
+func (d *ingestDrain) run(c *gin.Context, gate gin.HandlerFunc) {
+	if d.selfAuth != "" && strings.HasPrefix(c.FullPath(), "/api/otel/v1/") && c.GetHeader("Authorization") == d.selfAuth {
+		gate(c)
+		return
+	}
+	if d.mu.TryRLock() {
+		defer d.mu.RUnlock()
+		if !d.stopping {
+			gate(c)
+			return
+		}
+	}
+	c.Header("Retry-After", "2")
+	c.AbortWithStatusJSON(http.StatusServiceUnavailable, gin.H{"error": "server shutting down, retry later"})
+}
+
+func (d *ingestDrain) stop() {
+	d.mu.Lock()
+	d.stopping = true
+	d.mu.Unlock()
+}
+
+func DrainIngest() {
+	activeIngest.stop()
 }
 
 var uploadAdmission = sync.OnceValue(func() gin.HandlerFunc {
@@ -197,9 +240,9 @@ var clientMetricsAdmission = sync.OnceValue(func() gin.HandlerFunc {
 func MetricsAdmission(c *gin.Context) {
 	if project, ok := c.Get(ProjectContextKey); ok {
 		if p, ok := project.(*models.Project); ok && clientlogs.IsClient(p) {
-			clientMetricsAdmission()(c)
+			activeIngest.run(c, clientMetricsAdmission())
 			return
 		}
 	}
-	ingestAdmission()(c)
+	IngestAdmission(c)
 }

@@ -140,11 +140,11 @@ jobs:
       - id: m
         run: |
           case "${{ inputs.language }}" in
-            js)   impls='["honeycomb","traceway-oxc-mem","traceway-oxc-disk","traceway-goja-mem","traceway-goja-disk"]' ;;
+            js)   impls='["honeycomb","traceway-oxc-mem","traceway-oxc-disk","traceway-scan-mem","traceway-scan-disk"]' ;;
             dart) impls='["traceway-dart-mem","traceway-dart-disk"]' ;;
             ios)  impls='["honeycomb-ios","traceway-ios-mem","traceway-ios-disk"]' ;;
             android) impls='["honeycomb-android","traceway-android-mem","traceway-android-disk"]' ;;
-            both) impls='["honeycomb","traceway-oxc-mem","traceway-oxc-disk","traceway-goja-mem","traceway-goja-disk","traceway-dart-mem","traceway-dart-disk"]' ;;
+            both) impls='["honeycomb","traceway-oxc-mem","traceway-oxc-disk","traceway-scan-mem","traceway-scan-disk","traceway-dart-mem","traceway-dart-disk"]' ;;
             *) echo "unknown language ${{ inputs.language }}" >&2; exit 1 ;;
           esac
           echo "impls=$impls" >> "$GITHUB_OUTPUT"

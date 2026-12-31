@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Every Node version in this repo is derived from .nvmrc: the setup-node steps
-# and flake.nix read it directly, and release-traceway.yml passes it to the
+# and flake.nix read it directly, and the release workflows pass it to the
 # Docker builds as NODE_VERSION. The Dockerfiles still carry an ARG default,
 # because a bare `docker build` has no way to read .nvmrc -- so that default is
 # the one value that can drift. This asserts it has not.
@@ -19,7 +19,7 @@ fi
 
 # The eval harness's sandbox image (cli/test/evals) is built locally and in
 # the CLI Evals workflow, not by release-traceway.yml, but it follows .nvmrc too.
-files=(Dockerfile Dockerfile.minimal Dockerfile.sqlite Dockerfile.duckdb Dockerfile.browser cli/test/evals/testdata/sandbox-image/Dockerfile)
+files=(Dockerfile Dockerfile.minimal Dockerfile.sqlite Dockerfile.duckdb Dockerfile.browser Dockerfile.rust-experimental cli/test/evals/testdata/sandbox-image/Dockerfile)
 
 status=0
 for f in "${files[@]}"; do

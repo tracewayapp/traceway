@@ -53,7 +53,7 @@ func (c *passwordResetController) ForgotPassword(ctx *gin.Context) {
 	}
 
 	token := uuid.New().String()
-	expiresAt := time.Now().Add(resetTokenExpiry)
+	expiresAt := time.Now().UTC().Add(resetTokenExpiry)
 
 	err = transactional.UserRepository.SetPasswordResetToken(tx, user.Id, token, expiresAt)
 	if err != nil {

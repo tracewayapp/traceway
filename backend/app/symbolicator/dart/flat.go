@@ -139,6 +139,9 @@ func flatten(data *dwarf.Data, base map[string]uint64, buildID string) *flatBuil
 			rdr.SkipChildren()
 			continue
 		}
+		if !cu.Children {
+			continue
+		}
 
 		lr, lrErr := data.LineReader(cu)
 
@@ -359,7 +362,18 @@ func rangesContain(d *dwarf.Data, e *dwarf.Entry, pc uint64) bool {
 	return false
 }
 
+// A name can be reached through one entry after another. The bound stops a file
+// whose entries refer to each other in a circle from exhausting the stack.
+const maxNameHops = 64
+
 func nameOf(d *dwarf.Data, e *dwarf.Entry) string {
+	return nameWithin(d, e, maxNameHops)
+}
+
+func nameWithin(d *dwarf.Data, e *dwarf.Entry, hops int) string {
+	if hops == 0 {
+		return "<unknown>"
+	}
 	if n, ok := e.Val(dwarf.AttrName).(string); ok && n != "" {
 		return n
 	}
@@ -368,7 +382,7 @@ func nameOf(d *dwarf.Data, e *dwarf.Entry) string {
 			r := d.Reader()
 			r.Seek(off)
 			if ref, err := r.Next(); err == nil && ref != nil {
-				if n := nameOf(d, ref); n != "" {
+				if n := nameWithin(d, ref, hops-1); n != "" {
 					return n
 				}
 			}

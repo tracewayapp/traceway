@@ -327,3 +327,12 @@ func TestSpreadHistogramPointsDividesACoarseRowOverItsBuckets(t *testing.T) {
 		t.Error("points at or under the bucket length must come back untouched")
 	}
 }
+
+func TestHistogramIgnoresASumThatIsNoNumber(t *testing.T) {
+	for _, odd := range []float64{math.NaN(), math.Inf(1)} {
+		h := HistogramFromExplicit([]float64{1, 4}, []uint64{1, 2, 1}, odd, true, 0.5, odd, true, 1)
+		if h.Count != 4 || math.IsNaN(h.Sum) || math.IsInf(h.Sum, 0) || math.IsInf(h.Max, 0) {
+			t.Errorf("sum %v left count %v, sum %v, max %v", odd, h.Count, h.Sum, h.Max)
+		}
+	}
+}

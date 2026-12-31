@@ -7,6 +7,15 @@ import (
 	"time"
 )
 
+func TestSignalShutdownTimeout(t *testing.T) {
+	for input, seconds := range map[string]int{"": 25, "0": 25, "-3": 25, "3601": 25, "15s": 25, "60": 60, "1": 1, "3600": 3600} {
+		t.Setenv("SHUTDOWN_TIMEOUT_SECONDS", input)
+		if got := shutdownTimeout(); got != time.Duration(seconds)*time.Second {
+			t.Errorf("timeout for %q = %s, expected %ds", input, got, seconds)
+		}
+	}
+}
+
 func TestShutdownWorkersFlushLast(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)

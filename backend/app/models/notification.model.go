@@ -36,7 +36,12 @@ type NotificationRule struct {
 }
 
 func (r *NotificationRule) Cooldown() time.Duration {
-	return time.Duration(r.CooldownMinutes) * time.Minute
+	minutes := r.CooldownMinutes
+	if r.RuleType == "new_error" {
+		// Uploads that arrive together all find an error new.
+		minutes = max(minutes, 1)
+	}
+	return time.Duration(minutes) * time.Minute
 }
 
 type NotificationHistoryEntry struct {

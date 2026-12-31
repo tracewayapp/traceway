@@ -512,3 +512,16 @@ func TestTaskRepository_FindGroupedByTaskName_RanksOnFilteredRows(t *testing.T) 
 		t.Errorf("page ordered on unfiltered percentiles: got %q first, want \"task.slow-root\"", stats[0].TaskName)
 	}
 }
+
+func TestTaskRepository_GetTaskStats_NoRuns(t *testing.T) {
+	setupTestDB(t)
+	now := time.Now().UTC()
+
+	stats, err := TaskRepository.GetTaskStats(context.Background(), uuid.New(), "never.ran", now.Add(-time.Hour), now)
+	if err != nil {
+		t.Fatalf("GetTaskStats failed: %v", err)
+	}
+	if *stats != (models.TaskDetailStats{}) {
+		t.Errorf("stats of a task without runs = %+v, want zeros", *stats)
+	}
+}

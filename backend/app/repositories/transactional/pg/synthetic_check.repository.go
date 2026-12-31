@@ -67,6 +67,17 @@ func (r *syntheticCheckRepository) FindByIdForUpdate(tx *sql.Tx, id int) (*model
 	return r.findById(tx, id, lock)
 }
 
+// FindByIdForDelete locks the check against new runs as well. The scheduler
+// inserts a run and then updates the check, so a delete that let the insert
+// through would wait for the scheduler while the scheduler waits for it.
+func (r *syntheticCheckRepository) FindByIdForDelete(tx *sql.Tx, id int) (*models.SyntheticCheck, error) {
+	lock := ""
+	if db.Driver == lit.PostgreSQL {
+		lock = " FOR UPDATE"
+	}
+	return r.findById(tx, id, lock)
+}
+
 func (r *syntheticCheckRepository) findById(tx lit.Executor, id int, lock string) (*models.SyntheticCheck, error) {
 	return lit.SelectSingleNamed[models.SyntheticCheck](
 		tx,

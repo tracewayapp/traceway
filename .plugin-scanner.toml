@@ -4,6 +4,7 @@ ignore_paths = [
   "*.test.ts",
   "backend/app/repositories/transactional/pg/project.repository.go",
   "backend/app/repositories/transactional/sqlite/project.repository.go",
+  "backend-rust/tests/*",
   "backend/static/frontend/*",
   "benchmarks/*",
   "cli/internal/state/state.go",

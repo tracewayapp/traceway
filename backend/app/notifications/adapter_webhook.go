@@ -169,7 +169,7 @@ func (a *WebhookAdapter) deliver(ctx context.Context, method, target string, bod
 
 	req.Header.Set("Content-Type", "application/json")
 
-	if origin, err := url.Parse(a.URL); err == nil && sameSite(req.URL.Hostname(), origin.Hostname()) {
+	if origin, err := url.Parse(a.URL); err == nil && trustedTarget(req.URL, origin) {
 		if hostOverride != "" {
 			req.Host = hostOverride
 		}
@@ -220,6 +220,12 @@ func resendTarget(resp *http.Response) *url.URL {
 		}
 	}
 	return nil
+}
+
+// trustedTarget reports whether target may see the credentials meant for
+// origin: not elsewhere, and never in the clear when the channel asks for https.
+func trustedTarget(target, origin *url.URL) bool {
+	return sameSite(target.Hostname(), origin.Hostname()) && (target.Scheme == "https" || origin.Scheme != "https")
 }
 
 func sameSite(host, origin string) bool {

@@ -3,6 +3,7 @@ package cache
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -73,10 +74,11 @@ func copyProject(proj *models.Project) *models.Project {
 		return nil
 	}
 	cp := *proj
-	cp.HealthcheckPaths = append(models.StringSlice(nil), proj.HealthcheckPaths...)
-	cp.ProfileLabelAllowlist = append(models.StringSlice(nil), proj.ProfileLabelAllowlist...)
-	cp.AiFlaggedTerms = append(models.StringSlice(nil), proj.AiFlaggedTerms...)
-	cp.AiFlaggedLanguages = append(models.StringSlice(nil), proj.AiFlaggedLanguages...)
+	// slices.Clone keeps an empty list apart from nil: no language pack is a choice, nil means the default one.
+	cp.HealthcheckPaths = slices.Clone(proj.HealthcheckPaths)
+	cp.ProfileLabelAllowlist = slices.Clone(proj.ProfileLabelAllowlist)
+	cp.AiFlaggedTerms = slices.Clone(proj.AiFlaggedTerms)
+	cp.AiFlaggedLanguages = slices.Clone(proj.AiFlaggedLanguages)
 	return &cp
 }
 

@@ -1,0 +1,131 @@
+name: Release Rust Experimental Images
+
+# Publishes ghcr.io/<owner>/traceway-rust-experimental from the branch it is dispatched on. It has no
+# version of its own: every image is also tagged with its commit, which is what to pin.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}
+
+env:
+  IMAGE: ghcr.io/${{ github.repository_owner }}/traceway-rust-experimental
+
+jobs:
+  # Built on a machine of each architecture: under QEMU the Rust build takes hours.
+  build:
+    name: ${{ matrix.storage }} (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    timeout-minutes: 90
+    strategy:
+      matrix:
+        storage: [sqlite, duckdb, pgch]
+        arch: [amd64, arm64]
+    env:
+      DOCKER_BUILD_RECORD_RETENTION_DAYS: 7
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Read the Node pin
+        id: node
+        run: |
+          ./scripts/check-node-pins.sh
+          echo "version=$(cat .nvmrc)" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile.rust-experimental
+          build-args: |
+            NODE_VERSION=${{ steps.node.outputs.version }}
+            STORAGE=${{ matrix.storage }}
+          load: true
+          tags: traceway-rust-experimental:${{ matrix.storage }}
+          cache-from: type=gha,scope=rust-${{ matrix.storage }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=rust-${{ matrix.storage }}-${{ matrix.arch }}
+
+      - name: Use it
+        run: python3 backend-rust/tests/image.py traceway-rust-experimental:${{ matrix.storage }} ${{ matrix.storage }}
+
+      # The layers just tested, from the builder's cache. No tag yet: the publish job names them
+      # once every image has passed.
+      - name: Push by digest
+        id: push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ./Dockerfile.rust-experimental
+          build-args: |
+            NODE_VERSION=${{ steps.node.outputs.version }}
+            STORAGE=${{ matrix.storage }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+
+      - name: Save the digest
+        run: |
+          mkdir digests
+          echo "${{ steps.push.outputs.digest }}" > "digests/${{ matrix.storage }}-${{ matrix.arch }}"
+
+      - name: Upload the digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digest-${{ matrix.storage }}-${{ matrix.arch }}
+          path: digests/
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the digests
+        uses: actions/download-artifact@v8
+        with:
+          pattern: digest-*
+          path: digests
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Install Cosign
+        uses: sigstore/cosign-installer@v3
+        with:
+          cosign-release: 'v2.6.5'
+
+      - name: Tag and sign
+        run: |
+          commit=${GITHUB_SHA::12}
+          echo "### Rust experimental images (signed with Cosign)" >> "$GITHUB_STEP_SUMMARY"
+          for storage in sqlite duckdb pgch; do
+            tags=(-t "$IMAGE:$storage" -t "$IMAGE:$storage-$commit")
+            if [ "$storage" = sqlite ]; then tags+=(-t "$IMAGE:latest"); fi
+            docker buildx imagetools create "${tags[@]}" \
+              "$IMAGE@$(cat "digests/$storage-amd64")" "$IMAGE@$(cat "digests/$storage-arm64")"
+            digest=$(docker buildx imagetools inspect "$IMAGE:$storage-$commit" --format '{{json .Manifest}}' | jq -r .digest)
+            cosign sign --yes --recursive "$IMAGE@$digest"
+            echo "- \`$IMAGE:$storage-$commit\`" >> "$GITHUB_STEP_SUMMARY"
+          done

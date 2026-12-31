@@ -421,10 +421,10 @@ func (e *taskRepository) GetTaskStats(ctx context.Context, projectId uuid.UUID, 
 
 	query := `SELECT
 		count() as count,
-		avg(duration) / 1000000 as avg_duration_ms,
-		quantile(0.5)(duration) / 1000000 as p50_duration_ms,
-		quantile(0.95)(duration) / 1000000 as p95_duration_ms,
-		quantile(0.99)(duration) / 1000000 as p99_duration_ms
+		if(count() > 0, avg(duration) / 1000000, 0) as avg_duration_ms,
+		if(count() > 0, quantile(0.5)(duration) / 1000000, 0) as p50_duration_ms,
+		if(count() > 0, quantile(0.95)(duration) / 1000000, 0) as p95_duration_ms,
+		if(count() > 0, quantile(0.99)(duration) / 1000000, 0) as p99_duration_ms
 	FROM tasks_v2
 	WHERE project_id = ? AND task_name = ? AND recorded_at >= ? AND recorded_at <= ?`
 

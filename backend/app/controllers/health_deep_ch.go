@@ -28,7 +28,7 @@ func fetchCHHealth(parent context.Context) HealthDeepResponse {
 		}
 	}
 
-	if rows, err := chdb.Conn.Query(ctx, "SELECT table, sum(rows > 0) AS parts FROM system.parts WHERE active GROUP BY table ORDER BY parts DESC"); err == nil {
+	if rows, err := chdb.Conn.Query(ctx, "SELECT table, toInt64(sum(rows > 0)) AS parts FROM system.parts WHERE active GROUP BY table ORDER BY parts DESC"); err == nil {
 		for rows.Next() {
 			var pt TableParts
 			if err := rows.Scan(&pt.Table, &pt.Parts); err != nil {
@@ -40,7 +40,7 @@ func fetchCHHealth(parent context.Context) HealthDeepResponse {
 		rows.Close()
 	}
 
-	if row := chdb.Conn.QueryRow(ctx, "SELECT count(), coalesce(max(elapsed), 0) FROM system.merges"); row != nil {
+	if row := chdb.Conn.QueryRow(ctx, "SELECT toInt64(count()), coalesce(max(elapsed), 0) FROM system.merges"); row != nil {
 		var n int64
 		var longest float64
 		if err := row.Scan(&n, &longest); err == nil {
@@ -49,7 +49,7 @@ func fetchCHHealth(parent context.Context) HealthDeepResponse {
 		}
 	}
 
-	if rows, err := chdb.Conn.Query(ctx, "SELECT name, value, toString(last_error_time) FROM system.errors WHERE value > 0 ORDER BY last_error_time DESC LIMIT 20"); err == nil {
+	if rows, err := chdb.Conn.Query(ctx, "SELECT name, toInt64(value), toString(last_error_time) FROM system.errors WHERE value > 0 ORDER BY last_error_time DESC LIMIT 20"); err == nil {
 		for rows.Next() {
 			var e CHError
 			if err := rows.Scan(&e.Name, &e.Value, &e.LastErrorTime); err != nil {

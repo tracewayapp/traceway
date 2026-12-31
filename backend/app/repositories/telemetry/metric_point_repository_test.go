@@ -295,12 +295,15 @@ func TestMetricPointRepository_GetAverageBetween_NoData(t *testing.T) {
 	projectId := uuid.New()
 	base := time.Now().UTC().Truncate(time.Hour)
 
-	avg, err := MetricPointRepository.GetAverageBetween(ctx, projectId, "nonexistent.metric", base.Add(-time.Minute), base.Add(time.Hour))
-	if err != nil {
-		t.Fatalf("GetAverageBetween failed: %v", err)
+	for _, span := range []time.Duration{time.Hour, 24 * time.Hour, 30 * 24 * time.Hour} {
+		avg, err := MetricPointRepository.GetAverageBetween(ctx, projectId, "nonexistent.metric", base.Add(-span), base)
+		if err != nil {
+			t.Fatalf("GetAverageBetween failed: %v", err)
+		}
+		if avg != 0 {
+			t.Errorf("average over %v without data = %v, want 0", span, avg)
+		}
 	}
-
-	assertApproxEqual(t, "average with no data", avg, 0.0, 0.001)
 }
 
 func TestMetricPointRepository_GetDistinctServers(t *testing.T) {

@@ -29,6 +29,30 @@ type newErrorConfig struct {
 	IgnorePatterns []string `json:"ignorePatterns"`
 }
 
+// simultaneous is how far apart uploads can record the first occurrences of one issue and still be told
+// apart from the return of an old one.
+const simultaneous = time.Minute
+
+// arrivedWith returns when the event's own occurrences of an issue were recorded, widened by
+// simultaneous, and their ids.
+func arrivedWith(event hooks.ReportEvent, hash string) (from, to time.Time, ids map[uuid.UUID]bool) {
+	ids = map[uuid.UUID]bool{}
+	for _, exception := range event.Exceptions {
+		if exception.ExceptionHash != hash {
+			continue
+		}
+		at := exception.RecordedAt.UTC()
+		if len(ids) == 0 || at.Before(from) {
+			from = at
+		}
+		if len(ids) == 0 || at.After(to) {
+			to = at
+		}
+		ids[exception.Id] = true
+	}
+	return from.Add(-simultaneous), to.Add(simultaneous), ids
+}
+
 func registerReportHook() {
 	hooks.RegisterReportHook(func(event hooks.ReportEvent) {
 		if len(event.ExceptionHashes) == 0 && len(event.AiTraces) == 0 {

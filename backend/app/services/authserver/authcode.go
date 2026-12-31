@@ -116,7 +116,7 @@ func redirectURIMatches(registered []string, presented string) bool {
 		if err != nil || r.Scheme != "http" || !isLoopbackHost(r.Hostname()) {
 			continue
 		}
-		if r.Hostname() == p.Hostname() && r.Path == p.Path {
+		if r.Hostname() == p.Hostname() && r.Path == p.Path && r.RawQuery == p.RawQuery {
 			return true
 		}
 	}

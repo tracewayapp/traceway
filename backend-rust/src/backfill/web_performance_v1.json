@@ -1,0 +1,46 @@
+[
+  {"title": "Largest Contentful Paint (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "label": "Average", "name": "browser.web_vital.lcp", "type": "metric"},
+    {"aggregation": "max", "label": "Slowest", "name": "browser.web_vital.lcp", "type": "metric"}
+  ]}},
+  {"title": "Interaction to Next Paint (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "label": "Average", "name": "browser.web_vital.inp", "type": "metric"},
+    {"aggregation": "max", "label": "Slowest", "name": "browser.web_vital.inp", "type": "metric"}
+  ]}},
+  {"title": "Cumulative Layout Shift", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "label": "Average", "name": "browser.web_vital.cls", "type": "metric"},
+    {"aggregation": "max", "label": "Worst", "name": "browser.web_vital.cls", "type": "metric"}
+  ]}},
+  {"title": "First Contentful Paint (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "label": "Average", "name": "browser.web_vital.fcp", "type": "metric"}
+  ]}},
+  {"title": "Time to First Byte (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "label": "Average", "name": "browser.web_vital.ttfb", "type": "metric"}
+  ]}},
+  {"title": "Poor LCP Page Views", "widgetType": "bar_chart", "config": {"sources": [
+    {"aggregation": "count", "label": "Poor", "name": "browser.web_vital.lcp", "tagFilters": {"rating": "poor"}, "type": "metric"}
+  ]}},
+  {"title": "LCP by Browser (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "groupBy": "browser.name", "name": "browser.web_vital.lcp", "type": "metric"}
+  ]}},
+  {"title": "Route Change Duration (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "label": "Average", "name": "browser.route_timing.duration", "type": "metric"},
+    {"aggregation": "max", "label": "Slowest", "name": "browser.route_timing.duration", "type": "metric"}
+  ]}},
+  {"title": "Route Change Duration by Page (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "groupBy": "url.path", "name": "browser.route_timing.duration", "type": "metric"}
+  ]}},
+  {"title": "Long Tasks", "widgetType": "bar_chart", "config": {"sources": [
+    {"aggregation": "count", "label": "Blocks of 50 ms or more", "name": "browser.long_task.duration", "type": "metric"}
+  ]}},
+  {"title": "Longest Main-Thread Block (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "max", "label": "Longest", "name": "browser.long_task.duration", "type": "metric"}
+  ]}},
+  {"title": "Long Tasks by Page", "widgetType": "bar_chart", "config": {"sources": [
+    {"aggregation": "count", "groupBy": "url.path", "name": "browser.long_task.duration", "type": "metric"}
+  ]}},
+  {"title": "Page Load (ms)", "widgetType": "line_chart", "config": {"sources": [
+    {"aggregation": "avg", "label": "Load event", "name": "browser.page_load.duration", "type": "metric"},
+    {"aggregation": "avg", "label": "DOM content loaded", "name": "browser.page_load.dom_content_loaded", "type": "metric"}
+  ]}}
+]

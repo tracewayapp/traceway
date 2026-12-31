@@ -73,7 +73,7 @@ exporters:
 builder --config manifest.yaml
 ```
 
-This produces `./build/otelcol-symbolicator`, a self-contained collector binary. With the default `goja` parser it's pure Go and needs no cgo. For the faster `oxc` parser, follow `benchmarks/processor/run-local.sh`: run `scripts/build-oxc-shim.sh`, generate the sources with `builder --config manifest.yaml --skip-compilation`, then `cd build && CGO_ENABLED=1 go build -tags oxc .`.
+This produces `./build/otelcol-symbolicator`, a self-contained collector binary. With the default `scan` parser it's pure Go and needs no cgo. For the faster `oxc` parser, follow `benchmarks/processor/run-local.sh`: run `scripts/build-oxc-shim.sh`, generate the sources with `builder --config manifest.yaml --skip-compilation`, then `cd build && CGO_ENABLED=1 go build -tags oxc .`.
 
 ### Configure the pipeline
 
@@ -221,7 +221,7 @@ Raw string parsing handles the stack formats browsers produce: V8 (including `as
 | `allowed_languages` | `[]` | When set, only records with a matching language are processed |
 | `dart_default_arch` | *(unset)* | Default CPU architecture used when a Dart trace does not carry one |
 | `ios_default_arch` | `arm64` | Default CPU architecture used when an iOS trace does not carry one |
-| `parser` | `goja` | Bundle parser for function names: `goja` or `oxc` (the latter only in `-tags oxc` builds) |
+| `parser` | `scan` | Bundle parser for function names: `scan` or `oxc` (the latter only in `-tags oxc` builds) |
 
 Every attribute key from the table above is remappable (`stack_trace_attribute_key`, `urls_attribute_key`, `symbolicator_failure_attribute_key`, and so on), with the same configuration keys and defaults as Honeycomb's processor.
 

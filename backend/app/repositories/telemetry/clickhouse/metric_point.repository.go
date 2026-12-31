@@ -262,9 +262,9 @@ func (r *metricPointRepository) GetAverageBetween(ctx context.Context, projectId
 	table := selectTable(end.Sub(start))
 	var query string
 	if table == "metric_points" {
-		query = "SELECT coalesce(avg(value), 0) FROM metric_points WHERE project_id = ? AND name = ? AND recorded_at >= ? AND recorded_at <= ?"
+		query = "SELECT if(count() > 0, avg(value), 0) FROM metric_points WHERE project_id = ? AND name = ? AND recorded_at >= ? AND recorded_at <= ?"
 	} else {
-		query = "SELECT coalesce(sumMerge(sum_val) / countMerge(count_val), 0) FROM " + table + " WHERE project_id = ? AND name = ? AND recorded_at >= ? AND recorded_at <= ?"
+		query = "SELECT if(countMerge(count_val) > 0, sumMerge(sum_val) / countMerge(count_val), 0) FROM " + table + " WHERE project_id = ? AND name = ? AND recorded_at >= ? AND recorded_at <= ?"
 	}
 	var avg float64
 	err := chdb.Conn.QueryRow(ctx, query, projectId, name, start, end).Scan(&avg)

@@ -64,7 +64,13 @@ func Run(dbType string) error {
 		tlsConfig = ""
 	}
 
-	err := runMigrationsClickhouse(fmt.Sprintf(`clickhouse://%s?username=%s&password=%s&database=%s%s`, cfg.ClickhouseServer, url.QueryEscape(cfg.ClickhouseUsername), url.QueryEscape(cfg.ClickhousePassword), cfg.ClickhouseDatabase, tlsConfig))
+	unlock, err := lockTelemetryMigrations()
+	if err != nil {
+		return err
+	}
+	err = runMigrationsClickhouse(fmt.Sprintf(`clickhouse://%s?username=%s&password=%s&database=%s%s`, cfg.ClickhouseServer, url.QueryEscape(cfg.ClickhouseUsername), url.QueryEscape(cfg.ClickhousePassword), cfg.ClickhouseDatabase, tlsConfig))
+	// Not deferred: an atomic extension takes the same lock for the main database.
+	unlock()
 	if err != nil {
 		return fmt.Errorf("clickhouse migrations failed: %w", err)
 	}

@@ -79,7 +79,7 @@ func (p *projectRepository) FindAllWithBackendUrlByUserId(tx *sql.Tx, userId int
 		token := row.Token
 		sourceMapToken := row.SourceMapToken
 		if role == "readonly" {
-			token = "read-only-hidden-token"
+			token = models.ReadOnlyTokenMask
 			sourceMapToken = nil
 		}
 

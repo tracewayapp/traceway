@@ -43,6 +43,8 @@ JavaScript, [full run](https://github.com/tracewayapp/traceway/actions/runs/2752
 | traceway-oxc-mem | hot | 31915 | 12.495 | 311 | 687 | 100 | survived |
 | traceway-oxc-mem | oom | 16755 | 128.841 | 7469 | 106 | 100 | died@40s |
 
+The goja and oxc rows date from when those two parsers built the function names. `scan` has since replaced goja and reads a large bundle in about half the time.
+
 Read the `churn` rows first, because that's where caching strategy shows. Disk mode holds around 30k stacks/s with a p99 near 20ms. Honeycomb does 938 stacks/s with a 3-second tail. Memory mode collapses too: goja-mem drops to 3,414 stacks/s with a 6-second p99, because it's recompiling maps it just evicted. Then look at `oom`: both memory-mode variants die, disk mode survives. On a hot working set everyone's fine and the gaps close, which is the point. Cache mode only matters once the corpus stops fitting.
 
 Dart, [full run](https://github.com/tracewayapp/traceway/actions/runs/27522485099). Honeycomb isn't here because it doesn't do Dart:
@@ -89,7 +91,7 @@ In Traceway's ingest path, the cache is configured by environment variables:
 | `SOURCEMAP_DISK_CACHE_MAX_MB` | `2048` | Byte cap for the local `.tw` directory, LRU-evicted (disk mode only) |
 | `SOURCEMAP_CACHE_MAX_ENTRIES` | `200` | Max built resolvers held in memory (memory mode only) |
 | `SOURCEMAP_CACHE_MAX_BYTES_MB` | `500` | Max estimated in-memory size of all resolvers (memory mode only) |
-| `SYMBOLICATOR_PARSER` | `goja` | Bundle parser for function names: `goja` or `oxc` (the latter only in `-tags oxc` builds) |
+| `SYMBOLICATOR_PARSER` | `scan` | Bundle parser for function names: `scan` or `oxc` (the latter only in `-tags oxc` builds) |
 
 In the [collector processor](/symbolicator/opentelemetry) the same modes are configured by processor keys instead (`cache_dir`, `cache_max_mb`, `cache_max_disk_pct`, `source_map_cache_size`); see that page for the full reference. A `.tw` file is typically a small multiple of the map's `mappings` field, far smaller than the parsed-in-RAM representation, so a disk budget stretches much further than a memory budget for the same corpus. See [Capacity & Self-Monitoring](/server/capacity-monitoring) for the operations view.
 

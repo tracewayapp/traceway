@@ -12,7 +12,7 @@ type HastNode = {
   children?: HastNode[];
 };
 
-function textOf(node: HastNode): string {
+export function textOf(node: HastNode): string {
   if (node.type === "text") return node.value ?? "";
   return (node.children ?? []).map(textOf).join("");
 }
@@ -26,6 +26,16 @@ function slugify(text: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
+export function createHeadingIdGenerator() {
+  const used = new Map<string, number>();
+  return (text: string) => {
+    const base = slugify(text) || "section";
+    const seen = used.get(base) ?? 0;
+    used.set(base, seen + 1);
+    return seen === 0 ? base : `${base}-${seen + 1}`;
+  };
+}
+
 /**
  * Rehype plugin: gives every h2/h3 a stable id plus a hover anchor, and
  * reports them to `collect` in document order. The table of contents is built
@@ -33,17 +43,14 @@ function slugify(text: string): string {
  */
 export function rehypeBlogHeadings(collect: (heading: BlogHeading) => void) {
   return () => (tree: HastNode) => {
-    const used = new Map<string, number>();
+    const headingId = createHeadingIdGenerator();
     const visit = (node: HastNode) => {
       if (
         node.type === "element" &&
         (node.tagName === "h2" || node.tagName === "h3")
       ) {
         const text = textOf(node).trim();
-        const base = slugify(text) || "section";
-        const seen = used.get(base) ?? 0;
-        used.set(base, seen + 1);
-        const id = seen === 0 ? base : `${base}-${seen + 1}`;
+        const id = headingId(text);
         node.properties = { ...node.properties, id };
         node.children = [
           ...(node.children ?? []),

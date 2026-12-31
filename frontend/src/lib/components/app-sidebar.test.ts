@@ -13,6 +13,7 @@ import AppSidebar from '../../test/app-sidebar.svelte';
 
 beforeEach(() => {
 	goto.mockClear();
+	vi.stubGlobal('__APP_VERSION__', '2.3.4');
 	vi.stubGlobal('matchMedia', () => ({
 		matches: false,
 		addEventListener: () => {},
@@ -36,6 +37,22 @@ afterEach(() => {
 
 const icon = (id: string) =>
 	within(screen.getByTestId(`sidebar-item-${id}`)).getAllByRole('button')[0];
+
+it.each(['2.3.4', 'v2.3.4'])('shows build %s below the account as plain text', (build) => {
+	vi.stubGlobal('__APP_VERSION__', build);
+	render(AppSidebar, { open: true });
+	const version = screen.getByTestId('sidebar-version');
+	const account = screen.getByTestId('user-menu-trigger');
+	expect(version.textContent?.trim()).toBe('v2.3.4');
+	expect(version.previousElementSibling?.contains(account)).toBe(true);
+	expect(version.closest('a,button')).toBeNull();
+});
+
+it('keeps the version on the logo tooltip when the sidebar is collapsed', () => {
+	render(AppSidebar, { open: false });
+	expect(screen.queryByTestId('sidebar-version')).toBeNull();
+	expect(screen.getByTestId('sidebar-home').title).toBe('Traceway v2.3.4');
+});
 
 it('marks the icon of the current sub-page while collapsed', () => {
 	render(AppSidebar, { open: false });

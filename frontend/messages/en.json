@@ -3487,6 +3487,8 @@
 	"shell_update_project": "Update Project",
 	"shell_updating": "Updating...",
 	"shell_user_menu_aria": "Account menu for {name}",
+	"shell_version_label": "Traceway v{version}",
+	"shell_version_number": "v{version}",
 	"shell_view_not_available": "This view is not available for this project type.",
 	"shell_warning_prefix": "Warning:",
 	"slos_action_delete": "Delete",

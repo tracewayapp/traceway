@@ -6,21 +6,15 @@ description: "Inspect LLM calls, conversations, tool use, latency, token usage a
 
 import { SkillPrompt } from "../../components/SkillAgent";
 
-**AI Tracing** shows model calls from OpenTelemetry GenAI and OpenInference instrumentation. Each call includes its duration and the model, token usage, cost, and conversation content the application reports.
+Open **AI Traces** in a backend project to see model calls, conversations and usage by customer. Traceway reads [OpenTelemetry GenAI and OpenInference spans](#how-it-works).
 
 ## Why AI Observability Matters
 
-AI API calls are fundamentally different from traditional HTTP requests:
-
-- **Costs are unpredictable.** A single prompt with a large context window can cost 100x more than average. Without visibility, cost spikes go unnoticed until the invoice arrives.
-- **Latency varies wildly.** The same model can respond in 500ms or 30 seconds depending on prompt length, model load, and provider routing. You need P50/P95 breakdowns to understand real-world performance.
-- **Token usage drives cost.** Input and output tokens are billed separately at different rates. Cached tokens and reasoning tokens add further complexity. You need per-call granularity.
-- **Prompt/completion quality matters.** Seeing the actual conversation helps debug unexpected model behavior, hallucinations, or prompt injection issues.
-- **Provider reliability differs.** When routing through multiple providers, you need to know which provider is slower, more expensive, or failing more often.
+Suppose a support chat suddenly costs twice as much. Open **AI Traces > Traces** to see which feature accounts for the increase. In **Conversations**, check whether each chat now makes more calls. Open a call to compare its model, input tokens and output tokens with earlier calls.
 
 ## What Gets Captured
 
-Every AI trace records:
+Each call has a duration. The other details depend on what your instrumentation sends. Traceway uses the reported cost, or adds the input and output costs if the total is missing. A zero cost can mean the app sent no pricing data.
 
 | Field | Description |
 |-------|-------------|
@@ -30,8 +24,8 @@ Every AI trace records:
 | Input Tokens | Tokens in the prompt |
 | Output Tokens | Tokens in the completion |
 | Total Tokens | Combined token count |
-| Cached Tokens | Tokens served from cache (reduced cost) |
-| Reasoning Tokens | Tokens used for chain-of-thought reasoning |
+| Cached Tokens | Input tokens read from cache |
+| Reasoning Tokens | Tokens the provider reports as reasoning usage |
 | Input Cost | Cost of the prompt |
 | Output Cost | Cost of the completion |
 | Total Cost | Combined cost |
@@ -40,11 +34,11 @@ Every AI trace records:
 | Conversation ID | Groups multi-turn conversations (see below) |
 | Tool Calls | Count and names of tools the model invoked, parsed from the completion |
 | Flagged Terms | Content-flag matches found in the prompt or completion at ingest |
-| Conversation | Full input/output content (stored separately) |
+| Conversation | Captured prompt and completion for this call |
 
 ## How It Works
 
-Send spans to a backend project's [OpenTelemetry OTLP/HTTP endpoint](/client/otel). Traceway recognizes two conventions for model calls:
+Send a separate span for each model call to a backend project's [OTLP/HTTP endpoint](/client/otel). Traceway reads both conventions below.
 
 | | OpenTelemetry GenAI | OpenInference |
 |---|---|---|
@@ -54,98 +48,102 @@ Send spans to a backend project's [OpenTelemetry OTLP/HTTP endpoint](/client/ote
 | Reported USD cost | `gen_ai.usage.input_cost`, `gen_ai.usage.output_cost`, `gen_ai.usage.total_cost` | `llm.cost.prompt`, `llm.cost.completion`, `llm.cost.total` |
 | Captured chat | `gen_ai.input.messages`, `gen_ai.output.messages`, or the older `gen_ai.prompt` and `gen_ai.completion` | Indexed `llm.input_messages.*` and `llm.output_messages.*`, with `input.value` and `output.value` as fallbacks |
 
-Put the model call on its own span inside the request or job. The endpoint and task [classification rules](/client/otel/traces) run first. When a span carries an OpenInference kind, only `LLM` counts as a model call, even if the SDK also emits GenAI attributes. For example, an agent that retrieves a document, makes one model call, and executes a tool produces four linked spans and one AI turn. On a dual-format model span, GenAI fields take precedence and OpenInference fills missing fields.
+A span already classified as an [endpoint or task](/client/otel/traces) stays in that category. Put the model span inside the request or job, usually with span kind `CLIENT`.
 
-Traceway groups calls by trace name. The call detail links back to the trace and loads any captured prompt and completion from object storage. Leave content capture off in your instrumentation to report timing and usage alone.
+If a span has an OpenInference kind, only `LLM` counts as a model call. This keeps agent, retrieval and tool spans out of the call count even when they also carry `gen_ai.*` attributes. On an LLM span that uses both formats, GenAI fields take precedence.
+
+Set `trace.name` to a stable feature name such as `Support chat`. Traceway groups calls under that name, falling back to the span name if it's missing.
 
 ## Three-Level Drill-Down
 
-AI traces follow the same drill-down pattern as [endpoints](/learn/traces#endpoints):
+Start in **AI Traces > Traces**. The separate **Explore > Traces** page shows the whole request, including the surrounding database queries and tool executions.
 
 ### Level 1: Grouped by Trace Name
 
-See all your AI agents/workflows at a glance with aggregate metrics: total calls, P50/P95 duration, total tokens consumed, and total cost.
+Compare call counts, median and p95 duration, total tokens and total cost by feature.
 
 <img src="/ai-traces.png" alt="AI Traces Dashboard" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
 ### Level 2: Individual Calls
 
-Click a trace name to see every individual call: timestamp, duration, model used, tokens in/out, cost, and provider.
+Select a trace name to compare individual calls by time, duration, model, input and output tokens, cost and provider.
 
 ### Level 3: Call Detail
 
-Click a specific call to see the full detail: token breakdown (including cached and reasoning tokens), cost breakdown, all metadata attributes, and the complete conversation with the model rendered as a chat view.
+Select a call to see its attributes, token and cost breakdowns, and any captured messages. Follow the trace link to see where the call fits in the request.
 
 <img src="/ai-traces-detail.png" alt="AI Trace Detail" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
 ## Conversations and Users
 
-Beyond per-call traces, Traceway rolls calls up into conversations and per-user analytics. **AI Traces** in the sidebar opens into three pages: **Traces**, **Conversations**, and **Users**.
+Use **Conversations** to follow a chat across requests and **Users** to compare usage across customers.
 
 ### How conversations are identified
 
-Each AI call gets a conversation id at ingest, resolved in this order:
+Traceway uses the first nonempty value it finds on each model call.
 
-1. `gen_ai.conversation.id` span attribute. Set this in your app for reliable multi-turn grouping.
-2. `session.id` span or resource attribute.
-3. The trace id. A single agent run inside one request still groups its calls, even without an explicit id.
+1. `gen_ai.conversation.id` on the span
+2. `session.id` on the span
+3. `session.id` on the resource
+4. The trace ID, formatted as a UUID
 
-Calls ingested before this feature (or with none of the above) have no conversation id and are excluded from conversation analytics.
+For a chat that spans several requests, send the same `gen_ai.conversation.id` on every call in that chat. Otherwise, separate chats that share a session can appear together. Without either ID, calls in one trace stay together but a new trace starts a new conversation.
+
+Older calls without a stored conversation ID are excluded from conversation analytics.
 
 ### Conversations view
 
-Each row is one conversation: turns (LLM call count), user, tool calls, models used, tokens, cost, and first/last seen. Conversations above the 95th percentile in cost or turns are highlighted so outliers stand out.
+Each row shows one conversation, including its user, tools, models, tokens, cost and first and last activity. A **turn** is one model call. If the model requests a tool and then reads the result to answer the user, that's two turns. Traceway highlights conversations above the 95th percentile for cost or turns.
 
 <img src="/ai-conversations.png" alt="AI Conversations list with flagged badges and outlier highlighting" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
-Filter by user, model, specific tool, or flagged content. Active filters show as removable pills, and free-text search matches conversation ids, users, models, tool names, and flagged terms, so searching a curse word finds the flagged conversations directly.
+Filter by user, model, tool or **Flagged only**. Search matches conversation IDs, users, models, tool names and flagged terms. If one turn matches, the row still summarizes the whole conversation within the selected time range.
 
 <img src="/ai-conversations-filtered.png" alt="Conversations filtered by tool with a removable filter pill" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
-Drill into a conversation to read the full chat timeline with tool calls rendered inline (function name, arguments, and paired results), per-turn cost and tokens, and links to each underlying call.
+Open a conversation for the timeline, tool calls, per-turn costs and tokens, and links to individual calls. The timeline lists up to 1,000 turns and loads captured messages for the first 200.
 
 <img src="/ai-conversation-detail.png" alt="Conversation detail with the chat timeline and a tool call" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
 ### Users view
 
-Per-customer analytics keyed on the `user.id` attribute: conversation count, total calls, median/average/min conversation length, average cost per conversation, total cost, and flagged conversation count. Clicking a user filters the Conversations view to them.
+Compare conversation and call counts, median turns, average cost per conversation, total cost and flagged conversations. Select a user to open their conversations. Calls without `user.id` are excluded from this view.
 
 #### What to put in `user.id`
 
-Set `user.id` on every model-call span to a **stable identifier for the end user of your product**, and use the same value across all of that user's sessions and conversations. Good values: your internal account/user id (best), a tenant or organization id for B2B products, or an email if emails are acceptable in your telemetry. Do not use session ids, request ids, or anything random per conversation; that is what `gen_ai.conversation.id` is for, and putting it in `user.id` makes every user look new, which destroys the per-user medians. The value is stored on every AI trace row and is searchable by anyone with project access, so if PII must stay out of telemetry, use an internal id or a hash: the analytics only need stability, not readability.
+Send a stable customer ID on each model-call span. For example, two chats from the same customer might share `user.id = customer-27` and have distinct conversation IDs, `chat-81` and `chat-92`. Using a request or session ID here makes a returning customer look like a new user.
 
-With OpenRouter's zero-code Broadcast integration, pass the `user` field in your chat completion requests (same guidance for the value) and it arrives as `user.id`. Without it, calls attribute to your OpenRouter account itself and every customer looks like one user.
+Anyone with project access can search this value. Use an internal identifier if personal details should stay out of telemetry.
+
+With [OpenRouter Broadcast](/client/openrouter#end-user-and-conversation-attribution), pass the customer ID in `user` and the chat ID in `session_id`.
 
 <img src="/ai-users.png" alt="AI Users view with per-customer conversation analytics" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
 ### Content flagging
 
-At ingest, the prompt and completion text are scanned against built-in profanity language packs plus custom terms. Packs ship for English, German, Spanish, French, Italian, Portuguese, and Serbian; enable any combination, or none to rely on custom terms only. Custom terms cover anything beyond profanity: competitor names, refund phrases, compliance keywords.
+Traceway checks captured prompts and completions against the project's language packs and custom terms. English is on by default. You can also select German, Spanish, French, Italian, Portuguese or Serbian. Clear all packs to use only your own terms, such as product names or refund phrases.
 
-Configure both from the **Flagged terms** button on the Conversations page, or from the **AI** tab of **Project Settings** in the sidebar. Changes take effect for newly ingested calls.
+With project write access, open **AI Traces > Conversations > Flagged terms**. Owners and admins can also use **Project Settings > AI**. Changes apply only to new calls.
 
 <img src="/ai-flagged-terms-settings.png" alt="Flagged term language packs and custom terms in the project AI settings" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1720} decoding="async" loading="lazy" />
 
-Matching is whole-word and case-insensitive, so terms never match inside larger words. Matched terms are indexed on the call at ingestion time only; there is no query-time scanning. They show as a Flagged badge, power the flagged-only filter, and are covered by free-text search, so searching a flagged word finds the conversations containing it. Flagging only applies to calls ingested after the configuration changes; historical calls are not re-scanned. Because matching is word-boundary based, packs are only feasible for languages with space-separated words (no CJK).
+Matching ignores case and respects word boundaries. For example, `refund` matches “Refund requested” but doesn't match “refunded”. Traceway scans up to 256 KiB each of the prompt and completion and records up to 20 distinct matches per call. Find them with the **Flagged** badge, **Flagged only** filter or search.
 
 ### Alerting on outliers
 
-Three notification rule types cover AI spend and content:
+Choose one of these rules under [Alerts > Rules](/learn/alerts).
 
 | Rule type | Fires when |
 |-----------|-----------|
 | AI Trace Cost | A single call exceeds a cost threshold |
 | AI Conversation Cost | A conversation's cumulative cost over the last 24 hours exceeds a threshold |
-| AI Flagged Content | A conversation matches flagged terms (optionally narrowed to specific terms) |
+| AI Flagged Content | A call contains a flagged term, optionally restricted to terms you choose |
 
 ## Conversation Storage
 
-Conversation content (prompts and completions) can be large. A single prompt with RAG context might be 50KB+. To keep the database fast for aggregation queries, Traceway stores conversation content in object storage (S3 or local filesystem) and reads it on demand when you view a specific trace.
+Traceway stores each call's captured prompt and completion separately on disk or in S3. Opening the call or conversation loads the messages on demand.
 
-This means:
-- **List views are fast**: no large text fields in aggregation queries
-- **Detail views load conversations**: the full input/output is fetched from storage when you drill into a specific call
-- **Privacy-friendly**: you can configure your AI provider to exclude prompt/completion data if needed
+To collect timing, token counts and costs without storing chat text, turn off content capture in your instrumentation. Content flags require the text, and the tool list depends on what the instrumentation reports.
 
 ## Supported Providers
 
@@ -165,7 +163,7 @@ export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://cloud.tracewayapp.com/api/otel
 export OTEL_EXPORTER_OTLP_TRACES_HEADERS="Authorization=Bearer%20${TRACEWAY_PROJECT_TOKEN}"
 ```
 
-For example, in a Python service that already configures an OTLP/HTTP `TracerProvider`, install `openinference-instrumentation-openai` and register it once during startup, before the first OpenAI client call:
+If your Python service already exports OTLP/HTTP traces, install `openinference-instrumentation-openai`. Register the instrumentor with your existing `TracerProvider` before the first OpenAI call.
 
 ```python
 from openinference.instrumentation.openai import OpenAIInstrumentor
@@ -173,13 +171,13 @@ from openinference.instrumentation.openai import OpenAIInstrumentor
 OpenAIInstrumentor().instrument(tracer_provider=provider)
 ```
 
-Make one model call, open **AI Traces**, and select the call to inspect its usage. Open the same trace in **Traces**, under **Explore**, to see the surrounding steps. Set OpenInference's `session.id` across turns to group them in **Conversations** and `user.id` to group them in **Users**.
+Make one model call, then open **AI Traces > Traces** and select the call to verify its usage. Reuse an OpenInference `session.id` across turns to group them in **Conversations** and a stable `user.id` across chats to group them in **Users**.
 
 ## Getting Started
 
 See the [OpenRouter integration guide](/client/openrouter) for a step-by-step setup, or the [OpenTelemetry guide](/client/otel) if you're instrumenting your own AI calls.
 
-An AI coding agent can do the instrumentation for you. With the Traceway skills installed (`npx skills add tracewayapp/skills --all`), run this in your repository:
+To have a coding agent instrument the application, install the Traceway skills (`npx skills add tracewayapp/skills --all`) and run this in the repository.
 
 <SkillPrompt args="track ai use" />
 

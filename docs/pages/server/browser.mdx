@@ -4,17 +4,17 @@ description: "Run browser monitors locally using the Traceway DuckDB image with 
 
 # Browser (Monitors)
 
-The [DuckDB deployment](/server/duckdb) plus Node, `@playwright/test`, and headless Chromium baked in, so [browser monitors](/learn/monitors) run inside the container with zero extra moving parts (`SYNTHETICS_BROWSER_MODE=embedded` is set by default). HTTP and TCP checks work in every image; this image exists only for the browser ones.
+Use this image to run [Playwright browser monitors](/learn/monitors) in the same container as Traceway. It adds Node.js, `@playwright/test` and headless Chromium to the [DuckDB image](/server/duckdb) and sets `SYNTHETICS_BROWSER_MODE=embedded`. HTTP and TCP monitors work in every image.
 
-Pick this when you want Playwright uptime checks with one container. If you already run another image (SQLite, DuckDB, minimal, or all-in-one), you do not need to switch: set `SYNTHETICS_BROWSER_MODE=remote` there and execute browser checks with the [`traceway-runner` binary](/server/runner) instead. Running Traceway as a plain binary with no Docker at all? See [Without Docker](#without-docker) below.
+To keep your current image, set `SYNTHETICS_BROWSER_MODE=remote` and run checks on a [separate runner](/server/runner). For a plain binary installation, see [Without Docker](#without-docker).
 
-Operational notes on top of the DuckDB image:
+Before you start, check the container’s resources and who can write monitor scripts.
 
-- **The image is significantly larger** (Chromium and its system libraries add several hundred MB).
-- **Chromium needs shared memory.** Docker's default 64MB `/dev/shm` crashes tabs on heavier pages; run with `--shm-size=1g` (the compose file sets it). The backend also passes `--disable-dev-shm-usage` as a fallback.
+- **Allow extra disk space.** Chromium and its libraries add several hundred MB.
+- **Increase shared memory.** Docker’s default 64 MB of `/dev/shm` can cause tabs to crash on heavy pages. The Compose file sets `shm_size: "1gb"`. With `docker run`, pass `--shm-size=1g`. The backend also passes `--disable-dev-shm-usage` as a fallback.
 - **Leave memory headroom.** Each concurrent browser check runs a Chromium instance (roughly 300 to 500 MB). `SYNTHETICS_BROWSER_CONCURRENCY` defaults to 2. The browser Compose file and the command below keep DuckDB's buffer budget at 2 GB so it cannot grow into Chromium's share. Allow at least 4 GB for the container. Large queries can allocate memory outside the buffer budget. If an index needs more space, increase both the container limit and `DUCKDB_MEMORY_LIMIT`. See [Memory sizing](/server/duckdb#memory-sizing).
-- **Browser checks execute user-authored scripts** inside this container, as root with Chromium's sandbox off (the standard containerized-Playwright trade-off). Anyone with write access to a project can author them; if that trust model does not fit, use `remote` mode instead.
-- **The bubblewrap sandbox usually cannot start inside Docker.** The image ships `bubblewrap` and `SYNTHETICS_BROWSER_SANDBOX=auto`, but creating a user namespace inside a container is the host's decision, not the image's. Measured on Docker with an Ubuntu 24.04 host kernel, it is refused under the default security options, under `--security-opt seccomp=unconfined`, and under `--cap-add SYS_ADMIN`. It works only with `--privileged` **and** `sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` on the host. Expect `sandbox: off` in the startup log on a normal Docker host, which is the same isolation this image has always had: the container boundary and the env allowlist. Check the log line if you care which one you got. When check authors are not fully trusted, `remote` mode on a dedicated host is the configuration that actually sandboxes.
+- **Check who can write scripts.** Project members with write access can create browser monitors. In this image their scripts run as root in the backend container with Chromium’s sandbox off. If you don’t trust every author, use a [remote runner](/server/runner) on a dedicated host.
+- **Check the startup log.** With `SYNTHETICS_BROWSER_SANDBOX=auto`, Traceway uses bubblewrap only if it can start a sandbox. Many Docker hosts restrict user namespaces. If the log says `sandbox: off`, bubblewrap is inactive. The container boundary and environment variable allowlist still apply.
 
 ## Quick Start
 
@@ -64,7 +64,7 @@ SYNTHETICS_PLAYWRIGHT_DIR=/opt/traceway-playwright
 
 The backend validates the harness at startup and fails fast with a pointer here if `node` or the Playwright CLI is missing. `--with-deps` covers apt-based distros; on rpm-based distros (Amazon Linux) install Chromium's shared libraries with your package manager.
 
-Keep in mind what embedded means: browser checks are user-authored scripts executing on the host that runs your backend, and each concurrent Chromium costs roughly 300 to 500MB (`SYNTHETICS_BROWSER_CONCURRENCY`, default 2). If either bothers you, run the checks somewhere else with a [remote runner](/server/runner) instead. Both paths work without Docker.
+Embedded checks run on the backend host. Each Chromium instance needs roughly 300 to 500 MB. To isolate scripts or move that memory use to another machine, install a [remote runner](/server/runner). Both options work without Docker.
 
 ## Configuration
 

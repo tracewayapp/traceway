@@ -4,9 +4,9 @@ description: "Configure teams, on-call schedules, escalation policies and contac
 
 # On-Call
 
-On-Call turns an alert into a person's phone ringing. An alert on its own posts to a channel and hopes somebody is watching. A page goes to whoever is on call and keeps escalating to the next person until a human acknowledges it.
+Use **On-Call** to route an alert to the responder on duty. If nobody acknowledges the page, Traceway moves to the next step in your escalation policy.
 
-Setting it up takes five steps. The first four are done once by whoever runs the rotation, and the fifth by every responder for themselves:
+For a rotating team, follow these steps. If your policy targets named users, teams or channels directly, you can skip the schedule.
 
 | | What you do | Who | How often |
 |---|---|---|---|
@@ -148,7 +148,7 @@ By default a page notifies all your enabled contact methods at once. Notificatio
 
 <img src="/on-call/notification-rules-tab.png" alt="The Notification Rules page. High urgency notifies Slack after 0 minutes and the account email after 5 minutes, low urgency notifies Slack only" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2600} height={1600} decoding="async" loading="lazy" />
 
-A typical high urgency chain nudges you quietly first and then gets louder: Slack at once, a push notification after 2 minutes, SMS after 5. Delays count from the moment the page reaches you. Acknowledging cancels every step that has not fired yet, so taking the incident in the first thirty seconds means your phone never rings.
+For example, a high-urgency page might go to Slack immediately, send a push notification after 2 minutes and send an SMS after 5. All delays start when the page reaches you. Acknowledge it in the first minute to cancel both follow-ups.
 
 Low urgency usually deserves a shorter chain, often a single Slack message. A chain you leave empty falls back to notifying every enabled method at once. It does not silence pages.
 
@@ -252,20 +252,15 @@ Add an [override](#cover-a-shift-with-an-override) for the dates. It beats the r
 
 ## How it works
 
-An alert rule fires, and instead of sending a message it opens a **page**. The page walks an **escalation policy**. Each step of the policy names targets, and a target resolves to people through a **schedule**, a **team**, or a direct user. Each of those people is then reached through their own **contact methods**, in the order their **notification rules** define.
+A rule that uses an escalation channel opens a **page**. Each step in the **escalation policy** can target a schedule, team, individual or channel. Personal **notification rules** determine how and when Traceway contacts each responder.
 
 <img src="/on-call/how-the-pieces-fit-together.svg" alt="An alert rule opens a page, which walks an escalation policy level by level until somebody acknowledges" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', padding: '16px', boxSizing: 'border-box', borderRadius: '8px', background: '#0b0e14' }} />
 
-Two ideas are worth holding onto:
-
-- **The page is the unit of work, not the message.** A noisy rule that fires two hundred times produces one page. Re-fires raise an event counter and never restart the escalation clock.
-- **Escalation stops on acknowledge, not on delivery.** Sending a message proves nothing. Traceway keeps climbing the policy until somebody acknowledges, or until the policy is exhausted.
-
 ### One page per problem
 
-While a page is unresolved, the same rule and dedup token raise the event count of the existing page instead of opening a new one. The escalation clock is untouched, and nobody is notified again. Rules without a dedup token deduplicate at the rule level, so one noisy rule is one page.
+If the same rule fires again for the same problem, Traceway increments the event count on the unresolved page. The escalation timer keeps running. For example, two different errors can open separate pages under one New Issue rule because each has its own fingerprint. Rules without a deduplication key share one page per rule.
 
-This is what keeps a flapping error from turning into a pager storm. A rule that fires sixty times over half an hour produces one page and exactly the notifications its policy calls for. Resolving the page releases the key, so the same condition can open a fresh page afterwards.
+Delivery alone doesn't stop escalation. Acknowledging the page stops the policy. Resolving it also allows the next occurrence to open a new page. If the policy runs out of steps, the page stays open.
 
 ### How a schedule picks the person on call
 
@@ -284,21 +279,17 @@ The timeline renders in the schedule's timezone and marks the current moment wit
 
 ### How a policy escalates
 
-A page snapshots its policy the moment it opens, so editing a policy never changes pages that are already escalating. Inside that snapshot, targets are still resolved to people when the step runs. A schedule target reaches whoever is on call at that moment, including an override that started five minutes ago.
+Traceway saves the policy and urgency when a page opens. Editing the policy affects future pages. Each step uses the current schedule and overrides when it runs, so a last-minute shift change still applies.
 
-Within a single step, each person is notified once. Someone who appears on two targets of the same step does not get two pages.
-
-Urgency is resolved once when the page opens and then remembered. A low severity re-fire can never quietly downgrade a page that is already escalating at high urgency.
-
-A freshly opened page does not wait for a polling interval. The escalator is woken directly, so the first level is notified within a second or so.
+Opening a page wakes the escalation worker. If several targets in one step point to the same person, Traceway runs that person's notification chain once.
 
 ### Delivery guarantees
 
-Nothing is sent from inside the request that triggered it. A firing rule only opens the page, in its own transaction. The escalator then claims that page and, in a single transaction, advances the escalation level and writes every delivery for that level into a durable outbox. A separate worker drains the outbox and does the sending.
+Traceway saves each escalation step and its queued deliveries together. A worker sends the messages. If the worker stops after sending a message but before recording success, another attempt can send a duplicate about five minutes later.
 
-Because the level advance and the deliveries commit together, a crash mid-incident cannot lose a page or enqueue a level twice. Sending itself is at-least-once by design. A delivery interrupted between the send and the record of it is reclaimed about five minutes later and retried, so a crash at exactly the wrong moment can repeat one message. Paging twice is the right failure mode when the alternative is not paging at all.
-
-Deliveries that fail are retried after 1, 5, 15, and 60 minutes, up to five attempts, before being recorded as permanently failed and reported as an exception. A refusal that a retry cannot fix, such as a revoked Slack webhook or an unsubscribed phone number, is recorded as failed at once. Acknowledging cancels anything still queued, and a cancelled delivery can never come back to life, though a send already in flight may still land once.
+- **Temporary failures** get up to four retries, with delays of 1, 5, 15 and 60 minutes. After the fifth failed attempt, Traceway records the failure and reports an exception.
+- **Permanent rejections** fail immediately. Examples include a revoked Slack webhook and a phone number that opted out of SMS.
+- **Acknowledging or resolving** cancels queued deliveries. A message already in transit may still arrive.
 
 ## Limits
 

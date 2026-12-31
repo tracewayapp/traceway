@@ -108,7 +108,7 @@ class OrderController extends Controller
 }
 ```
 
-Open the request in the Traceway dashboard and the **Logs** card below its spans shows these records. The same is true for logs emitted inside queue jobs, Artisan commands, and any other code that runs under an active span.
+Open the request under **Endpoints** and look for the records in the **Logs** card below the spans. For a queue job or Artisan command, open the run under **Tasks**. Both cards match logs from this project by trace ID.
 
 ## Inject `trace_id` Into Non-OTLP Loggers
 

@@ -4,7 +4,7 @@ description: "Review request limits and trusted proxy settings when upgrading a 
 
 # Upgrade notes: request limits and trusted proxies
 
-This release hardens the server against slow, oversized, and unfair requests. Most instances upgrade without changing anything. The sections below cover the changes that can affect an existing deployment, roughly in order of how likely they are to matter.
+If Traceway runs behind a reverse proxy, check the client IP that reaches Traceway after upgrading. A proxy configuration that worked before the upgrade can now make many users share one rate limit. For large uploads, check the request sizes and timeouts below.
 
 ## Trusted proxies
 
@@ -36,38 +36,70 @@ TRUSTED_PROXIES=173.245.48.0/20,103.21.244.0/22,10.0.0.0/8
 
 ## Per-IP limits on the authentication endpoints
 
-The unauthenticated endpoints now have fixed-window per-IP limits: `/login` and `/register` 10 a minute, SSO start and callback 20, the token endpoints (`/auth/token`, `/auth/device/token`) 60 shared, `/auth/logout` 20, `/forgot-password` 5, password-reset validation 30 and consumption 10, invitation lookup 30 and acceptance 10. Over the limit answers `429` with a `Retry-After` header. The one exception is a `device_code` poll on the token endpoints, which answers the RFC 8628 shape `400 {"error":"slow_down"}` so device-flow pollers (the CLI, MCP clients) back off and keep polling instead of failing the login; refresh and authorization-code grants get the `429` like everything else, since `slow_down` means nothing to them. The anonymous auth endpoints also cap their bodies at 64 KB. Limits are per process and reset on restart.
+Each server process counts requests from a client IP in fixed one-minute windows. The counts reset on restart. Each endpoint has a separate limit unless the table says it shares one.
 
-They key on the client IP, which is why the trusted-proxy setting above matters: behind a proxy Traceway does not trust, every user shares one bucket of 10 logins a minute. Teams behind one office NAT share a bucket by design; raise the numbers in `routes.go` if that is too tight for you.
+| Requests per minute | Endpoint under `/api` |
+| --- | --- |
+| 5 | `POST /forgot-password` |
+| 10 | `POST /login`, `POST /register`, `POST /password-reset/:token`, `POST /invitations/:token/accept` |
+| 10 | `POST /auth/device/authorize`, `POST /oauth/register` |
+| 20 | `GET /auth/start/:provider`, `GET /auth/callback/:provider`, `POST /auth/logout` |
+| 30 | `GET /password-reset/:token`, `GET /invitations/:token` |
+| 60 shared | `POST /auth/token` and `POST /auth/device/token` |
+
+Over the limit, clients receive `429` with `Retry-After`. A device-code poll is the exception. It receives `400 {"error":"slow_down"}` so the client can continue polling at a lower rate. Refresh and authorization-code requests receive `429`. The anonymous POST endpoints above accept bodies up to 64 KiB.
+
+If everyone shares a limit of 10 logins per minute, check [trusted proxies](#trusted-proxies). Users behind one office NAT also share an IP even when the proxy is configured correctly.
 
 ## Upload limits
 
-Source map and symbol uploads now have a total cap of 250 MB per request. A larger body answers `413`. A request with more than 1000 files (the number of parts Go's multipart reader accepts, so nothing that uploaded before is refused now) answers `422` instead of the old `400`. `@tracewayapp/sourcemap-upload` posts a whole build, maps and bundles, in one request; a build over 1000 files needs to be uploaded in batches. Chunked uploads without a `Content-Length` are held to the same total.
+A source map or symbol upload can contain up to 250 MiB, including multipart overhead. Larger requests receive `413` even if the client streams them without `Content-Length`. The default multipart limit is 1,000 parts. Too many parts return `422`. If a build exceeds either limit, split the upload into smaller batches.
 
-Concurrent uploads are limited by `UPLOAD_MAX_CONCURRENT` (default 4). Excess uploads wait 30 seconds and then get `503`; CI retries handle that.
+`UPLOAD_MAX_CONCURRENT` defaults to 4. If all slots stay busy for 30 seconds, the server returns `503`. Configure CI to retry that response.
 
 ## Ingest body caps
 
-`/api/report` and `/api/profiles/ingest` accept at most 64 MB after decompression, tunable with `REPORT_MAX_BODY_MB`. A larger body is not ingested: `/api/profiles/ingest` answers `413`, and `/api/report` reads the rest of the upload without keeping it and answers `200` with an `X-Traceway-Discarded: body_too_large` header. The 1.x browser and mobile SDKs treat every status but `200` as a failure and send the same batch again, merged with whatever they collected since, so a `413` there never ends. Each discarded report is counted in `traceway.ingest.oversized_discarded`. Gzip does not raise the cap.
+The limits apply both to the body on the wire and to the decompressed data.
 
-OTLP endpoints keep their 10 MB cap, but an oversized batch is now rejected with `413` instead of being truncated into a `400`. Exporters treat both as permanent and drop the batch, so the change is only in what the log says.
+| Data | Default limit per request |
+| --- | --- |
+| OTLP traces, logs, profiles and backend metrics | 10 MiB |
+| OTLP metrics from browser and mobile projects | 64 KiB |
+| Session recording segments and native profiles | 64 MiB (`REPORT_MAX_BODY_MB`) |
+
+Oversized requests return `413`. Split OTLP batches at the exporter. Exporters treat this response as permanent and drop the batch.
+
+Legacy reports have a compatibility exception. The server discards an oversized report and returns `200` with `X-Traceway-Discarded: body_too_large` to stop older SDKs from resending an ever larger batch. Monitor `traceway.ingest.oversized_discarded` to detect these drops.
 
 ## Ingest concurrency
 
-The ingest admission gate (`INGEST_MAX_CONCURRENT`, default 4 x CPU cores with a floor of 4) now bounds its waiting room as well as its active slots. Requests that cannot get a slot wait in a room of sixteen times the capacity (at least 64); beyond that they are turned away immediately with `503` and `Retry-After`, which SDKs and OTLP exporters retry. Before, every waiting request parked a goroutine, a timer and a connection for the full wait window with no limit.
+`INGEST_MAX_CONCURRENT` defaults to four requests per CPU core, with a minimum of four. Up to 16 times that number of requests can wait for a slot (at least 64). If the queue is full or the wait exceeds `INGEST_ADMISSION_WAIT_SECONDS` (default 5 seconds), Traceway returns `503` with `Retry-After`.
 
 ## Server timeouts
 
-The server now closes connections whose headers or body do not finish arriving. Headers must arrive within 15 seconds. Every request body has a progress deadline: no more than 30 seconds between bytes, 10 minutes in total. Routes that take large bodies have their own budget: uploads may take up to 30 minutes as long as data keeps flowing, `/api/report` up to 10 minutes and OTLP up to 2 minutes, both with 20 seconds between bytes instead of 30. Time spent waiting in an admission gate does not count against any of these. A client that averages under 1 KB/s after the first 20 seconds is cut off with `408` (`503` with `Retry-After` on `/api/report`, `/api/profiles/ingest` and the OTLP endpoints, so OTLP exporters retry instead of dropping the batch); a body that has fully arrived is never rejected for being slow. Idle keep-alive connections are closed after 2 minutes.
+Headers must arrive within 15 seconds. The time allowed for a request body depends on the route. Time spent waiting for admission does not count.
+
+| Request body | Maximum idle time | Total time |
+| --- | --- | --- |
+| Most requests | 30 seconds | 10 minutes |
+| Source map and symbol uploads | 30 seconds | 30 minutes |
+| Reports, native profiles and replay segments | 20 seconds | 10 minutes |
+| OTLP telemetry | 20 seconds | 2 minutes |
+
+After the first 20 seconds, a body still arriving must average at least 1 KiB/s. Traceway accepts a completed body even if it arrived more slowly. A timeout normally returns `408`. Telemetry ingestion returns `503` with `Retry-After` so clients can retry. Idle keep-alive connections close after two minutes.
 
 ## Public status pages in iframes
 
-Every response now carries `X-Frame-Options: DENY` and a `frame-ancestors 'none'` policy, except embeddable views such as public status pages at `/status/<slug>` and shared dashboards at `/embed/dashboard`. A status page served at the root of a custom domain is not exempt, because that same root serves the dashboard on every hostname the backend answers on. To embed a status page, use its `/status/<slug>` URL.
+You can embed a public status page at `/status/<slug>` or at `/` on its configured [custom domain](/learn/monitors#path-1-cname-to-your-traceway-instance). Shared dashboards also allow framing at `/embed/dashboard`. The signed-in dashboard blocks framing with `X-Frame-Options: DENY` and `frame-ancestors 'none'`.
 
 ## Metric query limits
 
-`POST /api/metrics/query` enforces: at most 50 queries per request and 20 tag filters per query, a time range of at most 731 days with `to` not before `from` (equal timestamps are accepted; `422` otherwise), buckets widened so no series exceeds 2000 points (the response reports the effective `intervalMinutes`), at most 200 groups per query (the result carries `truncatedGroups: true` when cut), and a 30-second deadline for the whole request that answers `504`. Dashboards built in the UI stay well inside these limits.
+Send at most 50 queries in one `POST /api/metrics/query` request and at most 20 tag filters per query. The range can span up to 731 days. An end time before the start returns `422`. Equal timestamps are valid.
+
+- The server widens the interval to keep each series within 2,000 points. Check `intervalMinutes` in the response for the actual interval.
+- Each query returns up to 200 groups. Check `truncatedGroups: true` to see whether the result was cut short.
+- The whole request has a 30-second deadline. A timeout returns `504`.
 
 ## Transactional requests
 
-Endpoints that write to the main database now read the whole request body (up to 8 MB) before opening their transaction. Bodies above that answer `413`. No documented endpoint takes a body that large; the biggest is dashboard import at 5 MB.
+Routes that use the transaction middleware read the request body before opening the database transaction. A body larger than 8 MiB returns `413`. Individual routes can impose smaller limits.

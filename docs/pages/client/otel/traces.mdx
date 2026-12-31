@@ -9,7 +9,7 @@ Traceway ingests OpenTelemetry spans via the OTLP/HTTP protocol and maps them to
 
 ## Span Mapping
 
-Spans are classified by **kind and attributes**, not by whether they're a root span. Both root and child spans can be promoted to a top-level concept when the signal is there. A queued job processed as a child of the dispatcher's trace still becomes a Task, and an LLM call made inside a request handler still becomes an AI Trace. Every accepted span is stored, promoted or not.
+Traceway stores each accepted span. It also checks the span's kind, attributes and parentage to identify requests, tasks and model calls. For example, a queue consumer can be a child of the producer and still appear under **Tasks**.
 
 **The rules below are checked in order, and the first match wins.**
 

@@ -87,11 +87,20 @@ The backend reports these gauges every 30 seconds. Each `_30s` value covers the 
 
 ### Client log flood protection
 
-Browser and mobile projects share a budget across the native report and OTLP logs endpoints: **1,000 ordinary log records per project and trusted client IP per fixed 30-second window**, anchored to that IP's first request, **plus a separate allowance of the same size for session lifecycle and exception events**. One address can therefore have up to 2,000 records admitted per window, at most 1,000 of each kind. Set a positive `CLIENT_LOG_LIMIT_30S` to change both; missing, invalid, or non-positive values use 1,000. The setting is read on first use after startup environment loading. Backend projects are exempt so applications behind a collector or NAT do not lose server logs to this client protection.
+For each browser or mobile project, Traceway limits incoming logs per trusted client IP in fixed 30-second windows. The first request starts the window. Backend projects are exempt.
 
-For OTLP, every log event counts. Session lifecycle events (`session.start`, `session.end`, `traceway.session.update`) and exception events count against their own allowance, so ordinary logs that fill their window, such as the breadcrumbs an SDK uploads after an error, cannot take the room of the next error or session end. When a batch exceeds that allowance, lifecycle events are kept before exception events. Everything else, including captured messages, counts against the ordinary budget. Once an allowance is exhausted, additional events of its kind are discarded. Native reports count captured messages, against the ordinary budget; native exceptions, traces, metrics, and replay payloads use their existing admission/body limits. Replay-embedded breadcrumbs are not standalone log records and are outside this limiter.
+| Allowance | Default per window | What counts |
+|---|---|---|
+| Ordinary logs | 1,000 | OTLP logs, including breadcrumbs and captured messages, and captured messages from older SDKs |
+| Sessions and exceptions | 1,000 | OTLP `session.start`, `session.end`, `traceway.session.update` and exception events |
 
-Excess OTLP records return HTTP 200 with `partialSuccess.rejectedLogRecords` and an explanation, in either JSON or protobuf. Native reports return HTTP 200 and `X-Traceway-Dropped-Logs`. This deliberately discards excess records instead of telling exporters to repeatedly resend a flood. The allowance counts admitted attempts, including retries after storage errors; it is not a deduplication mechanism.
+The allowances are independent. If a browser uploads 1,000 breadcrumbs after an error, it still has room to send the exception and the end of the session. If a batch exceeds the second allowance, session events take priority over exceptions.
+
+Set `CLIENT_LOG_LIMIT_30S` to a positive integer to change both limits. Unset, invalid or non-positive values use 1,000 per allowance. Traceway reads the setting on first use.
+
+Breadcrumbs inside older replay files don't count as standalone logs. Older SDKs' native exception, trace, metric and replay uploads retain their existing request limits.
+
+Traceway discards excess records. OTLP responses use HTTP 200 and report the count in `partialSuccess.rejectedLogRecords`, with an explanation in JSON or protobuf. Older SDKs receive HTTP 200 and `X-Traceway-Dropped-Logs`. Retries after storage errors count against the allowance again.
 
 The first throttled request for an IP in each window, whichever allowance it exceeded, creates a **Client log volume exceeded: review this device or shared network** message issue in the customer's project, subject to the project's exception-ingestion permission. Its occurrence contains the trusted IP, rejected count for that request, configured limit, and the first rejected record's session/device identifiers when supplied. Customers can review it through Issues and follow the linked session. Repeated requests from that IP in the same window do not generate more review issues. A shared IP can represent several devices: the issue is a network-volume signal, not proof that the linked device alone caused the flood.
 
@@ -234,18 +243,13 @@ Sizing guidance:
 
 ## Alerting on these metrics
 
-Create rules in the monitoring project under **Alerts > Rules** using the **Metric threshold** rule type. A rule is defined by: metric name, aggregation (`avg`, `max`, `min`, `sum`, `p95`, `p99`), operator (`gt`, `gte`, `lt`, `lte`, `eq`), threshold value, and lookback window in minutes. Rules are evaluated every 60 seconds.
+In the monitoring project, open **Alerts > Rules** and create a [Metric Threshold](/learn/alerts#metric-threshold) rule. Choose a metric, aggregation, comparison, threshold and lookback window. Traceway checks the rule every 60 seconds by default. Set `NOTIFICATION_POLL_SECONDS` to change the interval.
 
-**Tag caveat:** metric threshold rules aggregate across *all* tag combinations of a metric name. That is what you want for the metrics on this page: `max` on `traceway.ch.parts.max_per_partition` gives you the worst partition across every table, and `max` on `traceway.ch.disk.used_pcnt` grouped by `replica` gives you the fullest disk of each ClickHouse server. Just avoid `avg` on per-table/per-disk metrics, where mixing series would dilute the signal.
-
-Two more rule types complete the picture:
-
-- **Endpoint P95 threshold** on `POST /api/otel/v1/traces`: client-visible ingest latency (the backend's own HTTP requests are endpoints in the monitoring project).
-- **No data** with data type `metrics`, which fires when the backend stops self-reporting entirely (crash, network partition).
+Use **Tag Filters** to limit the data and **Group By Tags** to alert separately for each group. For example, `max` on `traceway.ch.parts.max_per_partition` finds the busiest partition across all tables. For the fullest disk on each ClickHouse server, use `max` on `traceway.ch.disk.used_pcnt` and group by `replica`. An average across disks can hide one that's nearly full.
 
 ## Recommended starting alerts
 
-| Metric | Agg | Op | Threshold | Lookback | Urgency | Meaning |
+| Metric | Aggregation | Operator | Threshold | Lookback (min) | Severity | Meaning |
 |--------|-----|----|-----------|----------|---------|---------|
 | `traceway.ch.failed_inserts.delta` | max | gt | 0 | 5 | critical | Inserts are failing right now |
 | `traceway.ch.rejected_inserts.delta` | max | gt | 0 | 5 | critical | ClickHouse is rejecting inserts (3000 parts/partition hit) |
@@ -266,7 +270,10 @@ Two more rule types complete the picture:
 | `traceway.proc.rss_mb` | avg | gt | 80% of host RAM | 10 | warning | Memory pressure / OOM risk (e.g. 800 on a 1 GB box) |
 | `traceway.sourcemap.bytes` | avg | gt | ~half of `SOURCEMAP_CACHE_MAX_BYTES_MB`×1MB | 30 | info | Source map cache growing, revisit sizing |
 
-Plus the two non-metric rules: **Endpoint P95 threshold** on `POST /api/otel/v1/traces` (e.g. 1000 ms over 10 minutes) and **No data** on `metrics` with 10 minutes of silence.
+Two more rules help detect failures that a metric threshold can miss.
+
+- **Endpoint P95** on `POST /api/otel/v1/traces` tracks ingest latency. Start with a threshold of 1,000 ms over 10 minutes.
+- **No Data** with data type `metrics` alerts if the monitoring project receives no metrics for 10 minutes. A separate monitoring instance can still send the alert if the monitored backend stops.
 
 ## Scale ClickHouse, scale the backend, or add Kafka?
 

@@ -4,43 +4,45 @@ description: "Follow telemetry from OpenTelemetry SDKs and browser or mobile app
 
 # Data Flow
 
-Traceway is OpenTelemetry first. Your services are instrumented with the OpenTelemetry SDK for their language and export over OTLP/HTTP. See [OpenTelemetry](/client/otel) for the setup.
+Backends send traces, logs and metrics through [OpenTelemetry](/client/otel). Browser and mobile apps use a [Traceway SDK](/client) for session tracking, replay and error reporting.
 
 ## Request Flow
 
-Here's how the concepts connect in a typical request:
+Consider an order placed through `POST /checkout`.
 
-1. **Request arrives** → The HTTP instrumentation starts a server **Span**, which begins a **Trace** or joins the one the caller started (automatic)
-2. **Auth middleware runs** → You add `user_id` to the active span's **Attributes** (done by you, Traceway does not know about your authentication)
-3. **Handler executes** → Child **Spans** are created for sub-operations (DB queries, outgoing HTTP calls, your own spans)
-4. **Error occurs** → The exception is recorded on the span it happened in and becomes an **Issue**, linked to that trace and span (automatic)
-5. **Request completes** → The exporter sends the spans. Traceway stores accepted spans and shows the server span as an **Endpoint** with its duration, status code and waterfall
+1. The HTTP instrumentation starts a server span. It joins the caller's trace if the caller passed trace context.
+2. After authentication, your code can add attributes such as `user.id` to the span.
+3. Database and HTTP instrumentation create child spans for the stock check and payment request. Logs written with the active trace context carry the same trace ID.
+4. If the payment fails and your instrumentation records an exception, it appears under **Issues**.
+5. The exporter batches completed spans. Open the request under **Endpoints** to see its duration, status code, waterfall and related logs.
 
 ## Task Flow
 
-Here's how the concepts connect in a typical scheduled or queued job:
+Suppose checkout also queues a confirmation email. The worker starts a consumer span for the job. Traceway lists the run under **Tasks**, where you can inspect its child spans and any exceptions.
 
-1. **Job starts** → The queue instrumentation starts a consumer **Span**. Depending on the queue instrumentation, it either joins the producer's trace or starts a new trace with an OTel link
-2. **Your job code executes** → Child **Spans** are created for sub-operations
-3. **Error occurs** → The exception is recorded on its span and becomes an **Issue**, linked to the job's trace
-4. **Job completes** → Traceway stores the spans and shows the consumer span as a **Task**, alongside the producer endpoint when both share a trace ID
+If the worker continues the parent trace, you'll see the request and job together. If the queue starts a new trace with a link to the original, open the job's trace separately.
 
 ## Metrics Flow
 
-1. **System metrics collected** → The OpenTelemetry Collector's host metrics receiver, or your runtime's metrics instrumentation, reports CPU, memory, disk and network
-2. **Custom metrics recorded** → Your code records counters, gauges and histograms with the OpenTelemetry metrics API, with attributes as tags
-3. **Exported** → Metrics are batched and sent over OTLP
-4. **Displayed on dashboards** → Metrics appear on configurable, org-shareable dashboards with line charts, area charts, bar charts, single values, gauges, and tables, filterable and groupable by tags
+The [OTel Agent](/client/otel/host-agent) collects host metrics such as CPU, memory, disk and network usage. Your application can also record counters, gauges and histograms.
+
+After export, open **Metrics** to chart them on a [dashboard](/learn/dashboards). Use tags to filter or group the data. For example, group CPU utilization by server to see whether one host is busier than the others.
 
 ## Ingestion
 
-Traces, metrics and logs arrive over OTLP/HTTP at `/api/otel/v1/traces`, `/api/otel/v1/metrics` and `/api/otel/v1/logs`. Each request authenticates with the project token. Stack traces are symbolicated at ingest, and everything lands in the same telemetry store.
+Each OTLP/HTTP request uses a project token. Exporters send each signal to its own path.
 
-Browser and mobile apps use the Traceway SDK for their platform, which adds session replay and on-device crash capture. The 2.x browser SDK, the Flutter, Android and iOS SDKs 2.x and the React Native SDK from 2.1 send OTLP/HTTP to the same three endpoints, upload replay to `/api/recordings` and poll `/api/otel/v1/opamp` for [remote config](/learn/remote-config). The legacy 1.x browser SDK, the mobile SDKs 1.x and the React Native SDK before 2.1 send Traceway's older native format; Traceway builds canonical spans from its frames and keeps the API’s native UUID identities; OTLP export maps span and parent IDs to eight bytes and includes the available attributes and service metadata. Pick yours under [Docs](/client).
+| Signal | Path |
+|---|---|
+| Traces | `/api/otel/v1/traces` |
+| Metrics | `/api/otel/v1/metrics` |
+| Logs | `/api/otel/v1/logs` |
+
+The browser, Flutter, Android and iOS SDKs (2.x) and React Native SDK (2.1 or later) also use these paths. They upload replay segments to `/api/recordings` and poll `/api/otel/v1/opamp` for [remote settings](/learn/remote-config).
 
 ### Telemetry to another OpenTelemetry provider
 
-The 2.x browser, Flutter, Android and iOS SDKs can send their logs, traces and metrics to any OTLP/HTTP receiver as well, such as an OpenTelemetry Collector, Grafana or Honeycomb, with the `telemetry` option. With a project token, exceptions, messages, replay, captures and remote config stay on Traceway, and both destinations carry `session.id`:
+The browser, Flutter, Android and iOS SDKs (2.x) support a separate `telemetry` destination for logs, traces and metrics. For example, this browser setup sends those signals to an OpenTelemetry Collector. The project token keeps exceptions, messages, replay, captures and remote configuration in Traceway. Both destinations receive `session.id`.
 
 ```ts
 init({
@@ -49,15 +51,12 @@ init({
 });
 ```
 
-`url` gets `/v1/logs`, `/v1/traces` and `/v1/metrics` appended, and `logs`, `traces` and `metrics` can each name a URL of their own. Without a token the SDK runs standalone and sends everything to that receiver, with no replay and no remote config. The apps take the same option in `TracewayOptions`; see the [JS SDK](/client/js-sdk/initialization), [Flutter](/client/flutter), [Android](/client/android) and [iOS](/client/ios) guides.
+The SDK appends `/v1/logs`, `/v1/traces` and `/v1/metrics` to `url`. To override individual endpoints, set `logs`, `traces` or `metrics`. Without a project token, the SDK sends telemetry only to the configured receiver and disables replay and remote configuration.
+
+See the [JS SDK](/client/js-sdk/initialization) or the `TracewayOptions` guides for [Flutter](/client/flutter), [Android](/client/android) and [iOS](/client/ios).
 
 ## After the data collection
 
-All this data flows to your Traceway dashboard where you can:
+If a checkout looks slow, sort **Endpoints** by impact, select a request and inspect its [waterfall](/learn/spans#reading-a-waterfall). Follow the trace to the worker or compare host metrics for the same period. Once you know which signal to watch, [create an alert](/learn/alerts).
 
-- Sort endpoints by impact to find the worst performers
-- Get notified when errors happen
-- Track task durations over time
-- Monitor system health through metrics
-
-Sampling, project permissions, healthcheck filtering and row rejection can remove telemetry before storage. Trace views are also bounded by access, time, row and attribute limits.
+Sampling, project permissions, healthcheck filters and rejected rows can limit what reaches storage. If you can't find a span, check the project and time range before changing your instrumentation.

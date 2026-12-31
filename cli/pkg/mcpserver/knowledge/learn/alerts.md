@@ -1,12 +1,12 @@
 # Alerts
 
-Alerts are how Traceway tells people that something happened. They live under **Alerts** in the project sidebar (`/notifications`), in three tabs kept in `?tab=`:
+Alerts are how Traceway tells people that something happened. They live under **Alerts** in the project sidebar, which has three pages:
 
-| Tab | What it holds |
+| Page | What it holds |
 |---|---|
-| **Channels** (default) | Where notifications go. Create a channel first, then attach rules to it. |
-| **Rules** | When to notify. Each rule watches one condition and sends to exactly one channel. A channel can serve many rules. |
-| **History** | Every notification that was sent, with its status |
+| **Channels** (`/notifications`) | Where notifications go. Create a channel first, then attach rules to it. |
+| **Rules** (`/notifications/rules`) | When to notify. Each rule watches one condition and sends to exactly one channel. A channel can serve many rules. |
+| **History** (`/notifications/history`) | Every notification that was sent, with its status |
 
 Rules and channels belong to a project and only see that project's data. Channels have their own On/Off switch, and a rule only runs while its channel is on. Changing them needs write access on the project. Browser and mobile projects offer New Issue, Metric Threshold, Metric Release Regression and the two SLO rule types. See [rum.md](rum.md) for release/device-mix comparisons, effective sample-size gates, delayed client uploads and frontend objectives.
 
@@ -99,12 +99,12 @@ The Rules table shows each rule's status as **On**, **Off** or **Snoozed**.
 
 ## History
 
-The History tab lists every notification with severity, rule, subject (linking to the page it is about), channel, status and time. It has search and a time range. Statuses:
+The History page lists every notification with severity, rule, subject (linking to the page it is about), channel, status and time. It has search and a time range. Statuses:
 
 | Status | Meaning |
 |---|---|
 | Sent | Delivered. On an escalation channel, a page was opened. |
-| Failed | All retries failed. The error is kept. |
+| Failed | All retries failed, or the receiver refused it in a way no retry can fix (a revoked Slack webhook, a webhook that answers 404). The error is kept. |
 | Deduped | An escalation alert folded into a page that was already open |
 
 History opens on the last 7 days.

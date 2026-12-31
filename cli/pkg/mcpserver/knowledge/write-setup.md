@@ -41,7 +41,7 @@ Writes go through the write MCP server: `https://<instance>/mcp/write` over HTTP
 ### 2. Organization opt-in
 <!-- end -->
 
-An organization owner or admin must turn on **Settings > Agent Access > Allow agent writes**. Until then writes answer 403 "Agent write access is turned off for this organization". Do not try to work around it: tell the user who can turn it on.
+An organization owner or admin must turn on **Organization Settings > Agent Access > Allow agent writes**. Until then writes answer 403 "Agent write access is turned off for this organization". Do not try to work around it: tell the user who can turn it on.
 
 <!-- cli -->
 ### 4. Select a project
@@ -73,7 +73,7 @@ Write access lets an agent take the routine actions an on-call engineer takes du
 <!-- mcp -->
 1. **The credential.** Only write credentials can write: a `tww_` personal access token, a `traceway-write` login, or an MCP client connected to the `/mcp/write` server. A `twp_` token, a read-only `traceway` login and the `/mcp` server are read only, whatever the person's role.
 <!-- end -->
-2. **The organization.** An admin has to turn on Settings > Agent Access. Until then every agent write is refused with a 403 that says so.
+2. **The organization.** An admin has to turn on Organization Settings > Agent Access. Until then every agent write is refused with a 403 that says so.
 3. **The person.** The write runs with the role of the person who created the credential, under the same rules as the dashboard. A `readonly` member's write token cannot archive issues, change alerts, run monitors, edit post-mortems or change OpAMP rules: the write is refused with a 403 that starts "Your role in this project is read-only". `projects list` (`list_projects`) shows the person's role in each project. Acknowledging and resolving pages needs no write role, so any member's write token can do that.
 
 Every write a write credential makes in the organization, accepted or refused because Agent Access is off, is recorded in the organization's agent activity log with the person, the credential, the project and the result.

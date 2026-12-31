@@ -501,7 +501,7 @@ Every notification a rule sends is recorded under **Alerts > History**. The page
 | Status | **Sent**, **Failed**, or **Deduped** when the alert was folded into an on-call page that was already open |
 | Sent At | When the notification was sent |
 
-A delivery that fails is retried, up to 5 attempts, before it is recorded as **Failed**.
+A delivery that fails is retried, up to 5 attempts, before it is recorded as **Failed**. A refusal that a retry cannot fix is recorded as **Failed** at once: a revoked Slack webhook, an invalid bot token, or a webhook that answers 400, 401, 403, 404, 405, 410 or 422.
 
 ## Evaluation model and cost
 

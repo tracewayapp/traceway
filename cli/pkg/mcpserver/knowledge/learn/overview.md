@@ -15,7 +15,7 @@ This guide explains every part of the product: what each page shows, the terms i
 <!-- mcp -->
 - Answer "how does X work", "where do I find X" and "what does X mean" from the topic resources below. Read only the one or two the question needs.
 <!-- end -->
-- Quote the exact names the dashboard uses (tab names, buttons, rule types), so the user can find them.
+- Quote the exact names the dashboard uses (page and tab names, buttons, rule types), so the user can find them.
 - When the user wants live data, switch to the `traceway` skill (or the MCP tools): it holds the debugging and performance playbooks.
 <!-- cli -->
 - When the user wants something changed, the `traceway-write` skill covers the changes agents are allowed to make. Everything else is done in the dashboard, and the topic files say so.
@@ -61,25 +61,25 @@ This guide explains every part of the product: what each page shows, the terms i
 | Logs | `/logs` | traces-and-logs.md |
 | Endpoints | `/endpoints`, `/endpoints/<endpoint>` | endpoints-and-tasks.md |
 | Tasks | `/tasks` | endpoints-and-tasks.md |
-| Spans | `/spans`, `/spans/<traceId>` | traces-and-logs.md |
+| Traces | `/spans`, `/spans/<traceId>` | traces-and-logs.md |
 | Profiles | `/profiles` | sessions-and-ai.md |
 | Sessions | `/sessions` (browser and mobile projects) | sessions-and-ai.md |
-| AI Traces | `/ai-traces` | sessions-and-ai.md |
-| Dashboards | `/dashboards` | metrics-and-dashboards.md |
+| AI Traces | `/ai-traces` (Traces), `/ai-traces/conversations`, `/ai-traces/users` | sessions-and-ai.md |
+| Metrics (the project's dashboards) | `/dashboards` | metrics-and-dashboards.md |
 | Shared dashboard | `/embed/dashboard` | metrics-and-dashboards.md |
 | SLOs | `/slos` | rum.md |
-| Monitors | `/monitors` (tabs Monitors, Status Pages, Post-Mortems) | monitors.md |
+| Monitors | `/monitors` (All monitors), `/monitors/status-pages`, `/monitors/post-mortems` | monitors.md |
 | Public status page | `/status/<slug>` | monitors.md |
-| Alerts | `/notifications` (tabs Channels, Rules, History) | alerts.md |
-| On-Call | `/on-call` (tabs Pages, Overview, Teams, Schedules, Policies) | on-call.md |
+| Alerts | `/notifications` (Channels), `/notifications/rules`, `/notifications/history` | alerts.md |
+| On-Call | `/on-call` (Pages), `/on-call/overview`, `/on-call/teams`, `/on-call/schedules`, `/on-call/policies` | on-call.md |
 | Connection | `/connection` | organization.md |
 | Account | `/account` | organization.md, on-call.md |
-| Settings | `/settings` (owners and admins) | organization.md |
+| Organization Settings | `/settings` (owners and admins) | organization.md |
 | Data Collection | **Data Collection** in the sidebar (browser, Flutter, Android, iOS and React Native projects) | data-collection.md |
-| Organization | `/organization` (Servers, Issues, Monitors, On-Call, Projects) | organization.md |
+| Organization | `/organization` (Overview with the servers), and below it `issues`, `traces`, `logs`, `dashboards`, `service-map`, `monitors`, `on-call` | organization.md |
 | Project setup | `/setup` (an organization that already has projects: `/setup?mode=add`) | organization.md |
 
-Browser, Flutter, Android, iOS and React Native projects also have Sessions, Dashboards, SLOs, Logs, Spans and Data Collection. The views need the platform's 2.x SDK (React Native: `@tracewayapp/react-native` 2.1.0 or later); a 1.x app (iOS 0.1.x, React Native 1.x and 2.0) sends only issues.
+Browser, Flutter, Android, iOS and React Native projects also have Sessions, Metrics, SLOs, Logs, Traces and Data Collection. The views need the platform's 2.x SDK (React Native: `@tracewayapp/react-native` 2.1.0 or later); a 1.x app (iOS 0.1.x, React Native 1.x and 2.0) sends only issues.
 
 ## Common questions
 

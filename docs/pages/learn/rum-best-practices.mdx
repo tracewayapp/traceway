@@ -180,9 +180,9 @@ Other attributes work the same way. `setAttributes({ "tenant.id": "acme", plan: 
 
 1. Open **Sessions**.
 2. Paste the user id into the search box. Search matches the session id, the IP address and any attribute value.
-3. For an exact match, click **Add filter**, enter the key `user.id`, choose **Equals** and enter the id. You can also click the attribute on any session row to filter by it.
+3. For an exact match, type the whole condition in the [filter bar](/learn/logs#searching-logs) instead, such as `user.id=42`, and press Enter. You can also click the attribute on any session row to filter by it.
 
-Filters can be **Equals**, **Not equals**, **Contains** or **Not contains**, and several filters combine with AND. They are stored in the URL, so you can share the filtered list.
+Filters can be **is**, **is not**, **contains** or **doesn't contain**, and several filters combine with AND. They are stored in the URL, so you can share the filtered list.
 
 The same attribute is shown on every exception, so an issue page tells you which users hit the error.
 

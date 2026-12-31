@@ -484,7 +484,7 @@ What that file establishes, in short:
 - **Token counts are integer attributes and costs are doubles.** A number sent as a string is silently stored as 0, with no error on the export.
 - **Streaming**: end the span when the stream finishes, not when the call returns.
 
-**Conversational product?** If "Analyze the Architecture" flagged a chatbot, assistant, or tool-calling agent, also follow `ai-agent.md` in this skill directory. It covers `gen_ai.conversation.id` (multi-turn grouping), what value belongs in `user.id` (a stable end-customer id, never a session id), tool-call payload shapes, and sub-agents. Without those the Users tab stays empty, and the Conversations tab fills with one throwaway single-turn conversation per request, because Traceway falls back to the OTel trace id. That is worse than empty: it looks like the feature is working.
+**Conversational product?** If "Analyze the Architecture" flagged a chatbot, assistant, or tool-calling agent, also follow `ai-agent.md` in this skill directory. It covers `gen_ai.conversation.id` (multi-turn grouping), what value belongs in `user.id` (a stable end-customer id, never a session id), tool-call payload shapes, and sub-agents. Without those the Users page stays empty, and the Conversations page fills with one throwaway single-turn conversation per request, because Traceway falls back to the OTel trace id. That is worse than empty: it looks like the feature is working.
 
 Zero-code path for OpenRouter users: in OpenRouter Settings -> Observability, add an OpenTelemetry Collector destination pointing at `https://<instance>/api/otel/v1/traces` with header `{"Authorization": "Bearer <project-token>"}`. Docs: https://docs.tracewayapp.com/client/openrouter
 

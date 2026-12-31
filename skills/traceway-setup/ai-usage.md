@@ -9,7 +9,7 @@ The instrumentation follows the [OpenTelemetry GenAI semantic conventions](https
 - Each model call appears once under its feature or agent on `/ai-traces`, with duration, model, provider and available usage and cost.
 - A failed call is still a row, marked as an error, with an Issue behind it.
 - When the user allowed content capture, the call's page shows the prompt and completion as a chat, with tool calls.
-- For a chatbot, assistant or agent: one row per conversation on the Conversations tab and one per customer on the Users tab. That part is in [ai-agent.md](ai-agent.md).
+- For a chatbot, assistant or agent: one row per conversation on the Conversations page and one per customer on the Users page. That part is in [ai-agent.md](ai-agent.md).
 
 ## Step A: Find where telemetry goes
 
@@ -123,7 +123,7 @@ Follow the spec for everything not listed here.
 | Content | `gen_ai.input.messages`, `gen_ai.output.messages` | Send the captured message arrays directly, or use the legacy provider JSON shapes below. OpenInference supplies indexed messages or `input.value` / `output.value`. | Chat text, tool calls and content flagging work with either convention. |
 | Cost | Nothing | `gen_ai.usage.input_cost`, `gen_ai.usage.output_cost` (USD, doubles). `gen_ai.usage.total_cost` is their sum unless you set it. | Every cost figure is 0.00. Traceway has no price list. |
 | Grouping | Span name `{operation} {model}` | Keep that span name, and add `trace.name` with the feature or agent name | `/ai-traces` groups by span name, so every feature using one model collapses into a row called `chat gpt-4o` |
-| End user | Nothing in the GenAI spec (`user.id` is a general attribute) | `user.id` on every model-call span | The Users tab is empty |
+| End user | Nothing in the GenAI spec (`user.id` is a general attribute) | `user.id` on every model-call span | The Users page is empty |
 | Tool execution | An `execute_tool {tool}` span with `gen_ai.operation.name` and `gen_ai.tool.*` | The same span name and kind (`INTERNAL`), with no attribute starting with `gen_ai.`. Use `tool.name`, `tool.call.id`. | Each tool run becomes its own AI Trace row with 0 tokens, an extra turn in its conversation, and a tool call counted a second time |
 | Agent and workflow | `invoke_agent {agent}` / `create_agent` / `invoke_workflow` spans with `gen_ai.*` | The same span name, with no attribute starting with `gen_ai.`. Use `agent.name`. The agent's name goes on its model calls as `trace.name`. | Each agent invocation is a 0-token AI Trace row and an extra turn |
 
@@ -458,7 +458,7 @@ Set the time picker to the last 15 minutes. The lists are dashboard pages; with 
 
 | Check | Expected | When it is wrong |
 |---|---|---|
-| `/ai-traces`, Traces tab | One row per feature name, with call counts matching the model spans exported | Nothing at all: no span carries a `gen_ai.*` attribute, the attributes sit on the route or job span, or the token belongs to a browser project. Rows named `chat <model>`: `trace.name` is missing. Rows named `execute_tool ...` or `invoke_agent ...`: those spans carry `gen_ai.*`. |
+| `/ai-traces`, Traces page | One row per feature name, with call counts matching the model spans exported | Nothing at all: no span carries a `gen_ai.*` attribute, the attributes sit on the route or job span, or the token belongs to a browser project. Rows named `chat <model>`: `trace.name` is missing. Rows named `execute_tool ...` or `invoke_agent ...`: those spans carry `gen_ai.*`. |
 | Open a feature, then one call | Model, provider, token counts, cost, finish reason | Tokens 0: sent as strings, or a stream ended before usage arrived. Cost 0.00: no cost attributes or a model missing from the price map. Cached or reasoning tokens 0: only the spec names were sent. |
 | The call's Conversation card | A chat view with the messages and any tool calls | No card: content capture is off, or the instrumentation omitted the message attributes. Raw JSON instead of a chat: the prompt is not `{"messages":[...]}` or the completion is not the provider's response shape. |
 | The call's Spans card, and the Endpoint or Task that made the call | The provider HTTP request under the call, when HTTP client instrumentation is on and the request ran with the model span active; the call and its tool spans in the parent's waterfall | Call missing from the parent's waterfall: the span was started outside the request's context. No Endpoint or Task at all: nothing traces the request, which a scoped AI run does not add. |

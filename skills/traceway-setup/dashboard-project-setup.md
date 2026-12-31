@@ -32,13 +32,13 @@ Explain the boundary in one paragraph: the backend project intentionally combine
 
 Two equivalent UI paths; pick whichever matches where the user is:
 
-**During onboarding** (registration step 2, or `<instance>/setup`; an account that already has projects: `<instance>/setup?mode=add`, also the **Add Projects with Your Agent** button on the organization's Projects page): select the **Manual** tab, enter one row per checklist entry (project name plus framework), use "Add another project" for more rows, then select **New Projects**. Save each project's token under the planned environment-variable name.
+**During onboarding** (registration step 2, or `<instance>/setup`; an account that already has projects: `<instance>/setup?mode=add`, also the **Add Projects with Your Agent** button at `<instance>/organization/projects`): select the **Manual** tab, enter one row per checklist entry (project name plus framework), use "Add another project" for more rows, then select **New Projects**. Save each project's token under the planned environment-variable name.
 
 **From the running dashboard**, for each checklist row:
 
 1. Open the Traceway dashboard.
-2. Open the project selector in the header.
-3. Select **Add Project**.
+2. Open the project picker at the top of the sidebar.
+3. Select **New Project**.
 4. Choose the organization from the confirmed plan. The picker only appears when the user belongs to more than one organization they can write to; otherwise the organization is shown as fixed text and there is nothing to select.
 5. Enter the proposed project name.
 6. Select the framework from the checklist.

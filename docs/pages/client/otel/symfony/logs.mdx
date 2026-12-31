@@ -105,7 +105,7 @@ class OrderController
 }
 ```
 
-Because the controller runs inside the instrumented request span, every log emitted here carries that span's `trace_id` and `span_id`. Open the endpoint's trace in the dashboard and the **Logs** tab shows these records attached to it.
+Because the controller runs inside the instrumented request span, every log emitted here carries that span's `trace_id` and `span_id`. Open the request in the dashboard and the **Logs** card below its spans shows these records.
 
 The same is true for logs emitted inside Messenger handlers, console commands, and any other code that runs under an active span.
 

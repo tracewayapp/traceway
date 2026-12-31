@@ -99,7 +99,7 @@ def create_order(request):
         raise
 ```
 
-Open the endpoint's trace in the Traceway dashboard and the **Logs** tab will show these records attached. The same is true for logs emitted inside Celery tasks, management commands, and any other code that runs under an active span.
+Open the request in the Traceway dashboard and the **Logs** card below its spans shows these records. The same is true for logs emitted inside Celery tasks, management commands, and any other code that runs under an active span.
 
 > **Attributes via `extra={...}`:** OTel's logging handler reads the `extra` dict on a `LogRecord` and attaches each key as an attribute on the OTel log record. So `logger.info("order received", extra={"order.id": "ord_123"})` produces an OTel log with attribute `order.id="ord_123"`. Use dotted keys (e.g. `order.id`, `user.id`) to match OTel semantic conventions.
 

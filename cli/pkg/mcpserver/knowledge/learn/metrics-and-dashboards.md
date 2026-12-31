@@ -23,9 +23,9 @@ Distribution queries support p50/p75/p90/p95/p99 and `good_ratio`; point metrics
 
 ## Dashboards (`/dashboards`)
 
-A dashboard is a set of metric widgets that belongs to the **organization**, not to one project. It is applied to any number of projects and shows as a tab on each of them. An edit made in one project is live in all of them.
+A dashboard is a set of metric widgets that belongs to the **organization**, not to one project. It is applied to any number of projects, and each project lists its dashboards under **Metrics** in the sidebar. An edit made in one project is live in all of them.
 
-The active tab's menu: **Rename Dashboard** (names are unique in the organization), **Edit as JSON**, **Export JSON**, **Share Dashboard**, **Apply to Projects**, **Remove from this Project** (it stays elsewhere), **Delete Dashboard** (everywhere, permanently).
+The **⋮** menu next to the dashboard's name: **Rename Dashboard** (names are unique in the organization), **Move Up** and **Move Down** (its place in this project's sidebar), **Edit as JSON**, **Export JSON**, **Share Dashboard**, **Apply to Projects**, **Remove from this Project** (it stays elsewhere), **Delete Dashboard** (everywhere, permanently).
 
 **Adding**: ⌘K (Ctrl K) or **Add or find dashboards...** opens one search over the dashboards of every organization the user belongs to (selecting one applies it here, or copies it in from another organization), the template marketplace (selecting one installs a copy) and every metric name seen in the organization (selecting one opens the widget editor prefilled). An empty project shows **Browse Dashboards & Templates**.
 
@@ -40,7 +40,7 @@ The active tab's menu: **Rename Dashboard** (names are unique in the organizatio
 
 **Widgets**: Line Chart, Area Chart, Stacked Area, Bar Chart, Single Value, Gauge, Table, Rating Bar and Breakdown Table. Rating bars show rated distribution shares; breakdown tables compare groups over the whole range. Distribution headline values merge the full range first. Each has one or more sources: a metric name, an aggregation, optional tag filters (equals), an optional group-by that draws one series per tag value, and optionally inverted. Several sources overlay on one chart. Hover for values, drag across a chart to zoom in.
 
-**Instance filter**: the picker in the header narrows every widget to one `server_name` seen in the range. It lives in the URL (`?server=<name>`), is not saved to the dashboard, and is where a row on the organization's Servers page leads.
+**Instance filter**: the **Instance** filter above the widgets narrows every widget to one `server_name` seen in the range. It lives in the URL (`?server=<name>`), is not saved to the dashboard, and is where a server on the organization's Overview leads.
 
 **Starring**: the star on a widget pins it to the project's home page, where starred widgets can be resized and reordered. Stars are per project.
 
@@ -54,13 +54,13 @@ The active tab's menu: **Rename Dashboard** (names are unique in the organizatio
 
 **PromQL**: a widget source can be a PromQL query instead of a metric and an aggregation, for ratios, sums across metrics and percentiles of distributions in one expression. Each project also answers the Prometheus HTTP API at `/api/prometheus/<project id>`, so Grafana can add it as a Prometheus data source with a read-only token as the Basic auth password. Docs: https://docs.tracewayapp.com/learn/promql
 
-Editing dashboards and widgets needs an organization role above `readonly`. Starring, tab order and home page layout follow the effective project role. Browser projects receive Web Performance on creation, Flutter projects Flutter Performance, and Android and iOS projects Mobile Performance (the `app.*` metrics of the Flutter, Android and iOS SDKs 2.x; its "Hangs and ANRs" and "Crashes and Out of Memory" charts add the `app.anr` and `app.oom` counts that only Android and iOS send); React Native projects receive React Native Performance (sessions, also by OS; users and users affected; crashes, also by release; request duration, also by release, OS, host and country; failed requests), since the React Native SDK sends `app.session`, `app.user`, `app.user.affected`, `app.crash` and the `app.request.*` metrics, and none of the start, screen, frame, hang and memory metrics, which the native SDKs' own clients measure. Client dashboards filter by release, OS and country (when configured), rather than server instance. Slow sessions opens retained distribution exemplars, which may have element attribution and session links.
+Editing dashboards and widgets needs an organization role above `readonly`. Starring, dashboard order and home page layout follow the effective project role. Browser projects receive Web Performance on creation, Flutter projects Flutter Performance, and Android and iOS projects Mobile Performance (the `app.*` metrics of the Flutter, Android and iOS SDKs 2.x; its "Hangs and ANRs" and "Crashes and Out of Memory" charts add the `app.anr` and `app.oom` counts that only Android and iOS send); React Native projects receive React Native Performance (sessions, also by OS; users and users affected; crashes, also by release; request duration, also by release, OS, host and country; failed requests), since the React Native SDK sends `app.session`, `app.user`, `app.user.affected`, `app.crash` and the `app.request.*` metrics, and none of the start, screen, frame, hang and memory metrics, which the native SDKs' own clients measure. Client dashboards filter by release, OS and country (when configured), rather than server instance. Slow sessions opens retained distribution exemplars, which may have element attribution and session links.
 
 ## Sharing and embedding a dashboard
 
 A shared dashboard is a read-only page at `/embed/dashboard` that needs no Traceway account and may be framed. The link signs the project, timeframe, filters and expiry.
 
-For a one-off link, select the project and filters, then open **Share Dashboard** in the active tab’s menu. Set **Share for** to 1 to 90 days (default one) and **Timeframe** to a Last preset (default 42 hours). Choose **Generate Link**, check **Expires at**, then **Copy Link**. Each open resolves the timeframe against the server time and keeps all widgets on that window. Issuance requires effective project write access.
+For a one-off link, select the project and filters, then open **Share Dashboard** in the dashboard's **⋮** menu. Set **Share for** to 1 to 90 days (default one) and **Timeframe** to a Last preset (default 42 hours). Choose **Generate Link**, check **Expires at**, then **Copy Link**. Each open resolves the timeframe against the server time and keeps all widgets on that window. Issuance requires effective project write access.
 
 To embed KPIs in a customer admin panel, use the following flow.
 

@@ -64,7 +64,7 @@ app.get("/api/users/:id", (req, res) => {
 });
 ```
 
-Called inside a request handler, the log picks up the active span on its own. You do not pass a context. In the dashboard, open the endpoint's trace and switch to the **Logs** tab to see it attached to that request.
+Called inside a request handler, the log picks up the active span on its own. You do not pass a context. In the dashboard, open the request and find it in the **Logs** card below the spans.
 
 Use dotted attribute keys (`user.id`, `order.id`) to match OTel semantic conventions. Attribute values are stored as strings.
 
@@ -112,7 +112,7 @@ If you set `severityText` yourself it is used as-is (uppercased). See [Log Recor
 
 1. Hit a route that logs, then wait a couple of seconds for the batch, or stop the app so the shutdown handler flushes.
 2. Open **Logs** in the dashboard. The record should be listed with your `service.name` as the service.
-3. Open the same request on **Endpoints**, go to its trace, and switch to the **Logs** tab. The log is there because it carries the request's trace id. If the Logs tab is empty but the Logs page has the record, the log was emitted outside the request's span.
+3. Open the same request on **Endpoints** and scroll to the **Logs** card below its spans. The log is there because it carries the request's trace id. If the card is empty but the Logs page has the record, the log was emitted outside the request's span.
 
 ## Troubleshooting
 

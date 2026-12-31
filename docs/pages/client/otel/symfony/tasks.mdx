@@ -92,7 +92,7 @@ class PaymentProcessorHandler
 
 The bundle also traces the dispatch side. When your controller or service dispatches a message, a PRODUCER span named `send <MessageClass>` is created as a child of the current request, and W3C trace context is injected into the message envelope so the consumer links back. With `root_spans: true` the consumer starts an independent trace instead. Either way the consumer lands on the Tasks page.
 
-Logs emitted inside a handler carry the task's trace id, so the Logs tab of a Task shows exactly what that job logged. See [Logs](/client/otel/symfony/logs).
+Logs emitted inside a handler carry the task's trace id, so the **Logs** card on a task run's page shows exactly what that job logged. See [Logs](/client/otel/symfony/logs).
 
 ## Console Commands
 

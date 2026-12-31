@@ -298,7 +298,7 @@ Nothing is sent from inside the request that triggered it. A firing rule only op
 
 Because the level advance and the deliveries commit together, a crash mid-incident cannot lose a page or enqueue a level twice. Sending itself is at-least-once by design. A delivery interrupted between the send and the record of it is reclaimed about five minutes later and retried, so a crash at exactly the wrong moment can repeat one message. Paging twice is the right failure mode when the alternative is not paging at all.
 
-Deliveries that fail are retried after 1, 5, 15, and 60 minutes, up to five attempts, before being recorded as permanently failed and reported as an exception. Acknowledging cancels anything still queued, and a cancelled delivery can never come back to life, though a send already in flight may still land once.
+Deliveries that fail are retried after 1, 5, 15, and 60 minutes, up to five attempts, before being recorded as permanently failed and reported as an exception. A refusal that a retry cannot fix, such as a revoked Slack webhook or an unsubscribed phone number, is recorded as failed at once. Acknowledging cancels anything still queued, and a cancelled delivery can never come back to life, though a send already in flight may still land once.
 
 ## Limits
 

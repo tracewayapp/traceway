@@ -21,16 +21,16 @@ Two rules worth knowing when something seems missing:
 - **Span reads are bound to 24 hours** either side of the entity being viewed. A span recorded further away is not shown on that page.
 - **Orphans**: a span whose parent never arrived is shown under the trace's root entity, marked "Parent span is unavailable". It nests normally once the parent arrives.
 
-## Spans page (`/spans`)
+## Traces page (`/spans`)
 
-A search over every span of the project. Browser, Flutter, Android, iOS and React Native projects show their request and interaction spans here.
+The span explorer: a search over every span of the project. Browser, Flutter, Android, iOS and React Native projects show their request and interaction spans here.
 
-- **Filters**: span name (contains, case insensitive), service, kind, status (unset, ok, error), minimum and maximum duration, trace id, and up to 10 attribute filters with the operators of the logs page: equals, not equals, contains, not contains, **key exists** and **key does not exist**. Each is a pill whose operator switches in place; the negated ones keep spans without the attribute.
+- **Filters**: span name (contains, case insensitive), service, kind, status (unset, ok, error), minimum and maximum duration, trace id, and up to 10 attribute filters, in the same filter bar as the logs page, with **is**, **is not**, **contains**, **doesn't contain**, **exists** and **doesn't exist**. The negated ones keep spans without the attribute.
 - **Sort**: start time or duration, either direction.
 - **Time range**: defaults to the last 60 minutes, and can be up to 31 days. A search that takes too long answers with a warning to narrow the range or add filters.
 - The service filter lists the busiest 100 services in the range.
 - **Chart**: above the results, open by default, the duration of every matching span. **Over time** draws P50, P95 and P99 per time slice (average, minimum, maximum, sum and count on request; drag to zoom). **Distribution** counts durations in bins and marks P50, P95 and P99; when the durations span a wide range (the slowest at least 20 times the fastest) the bins cover equal ratios, so the axis is logarithmic and fast and slow paths show as separate humps. The picker in the chart's corner charts a numeric attribute instead (`db.response.returned_rows`), and **Close** hides the chart. Each span is counted once even when a retried export stored it twice, so the chart's count equals the table's. Dashboard only.
-- **Saved filters** work as on the logs page and keep the spans page's own search, filters and chart.
+- **Saved filters** work as on the logs page and keep this page's own search, filters and chart.
 - From a trace: in any waterfall, the filter icon on a span attribute opens the span explorer filtered on it, and **Chart values** on a numeric attribute opens its chart for the same operation (service and span name).
 
 ### Spans stored more than once
@@ -68,20 +68,21 @@ OpenTelemetry log records with a timestamp, severity, service (`service.name`), 
 - **Scope** attributes describe the logger or instrumentation library.
 - **Log** attributes belong to one record (`user.id`, `order.id`).
 
-Severity is a number, grouped into levels: TRACE 1 to 4, DEBUG 5 to 8, INFO 9 to 12, WARN 13 to 16, ERROR 17 to 20, FATAL 21 and up. The severity dropdown is a threshold: `WARN+` keeps warnings and worse.
+Severity is a number, grouped into levels: TRACE 1 to 4, DEBUG 5 to 8, INFO 9 to 12, WARN 13 to 16, ERROR 17 to 20, FATAL 21 and up. The **Level** filter is a threshold: **Level is at least WARN** keeps warnings and worse.
 
 Filters, which all combine:
 
-- **Search**, by **Message** (the body), **Service** or **Trace ID**. On ClickHouse a single-word body search is a fast whole-word match that is case sensitive (`timeout` does not find `Timeout` or `timeouts`). Anything longer, and every search on SQLite and DuckDB, is a case-insensitive substring match.
-- **Severity**: All levels, or a threshold from TRACE+ to FATAL.
-- **Attribute filters** (**Add filter**): any `resource.*`, `scope.*` or log attribute key, with equals, not equals, contains or not contains, or **key exists** / **key does not exist**, which match on the key alone. Not equals is how teams mute a noisy logger. Each filter is a pill, red for exclusions; clicking a pill's operator switches it in place. In an expanded log row, the filter icon on an attribute offers the same operators for that value and key, and the body, trace id, span id and scope tiles filter on an exact match in one click. A log attribute whose own key starts with `resource.` or `scope.` is shown as `log.<key>`.
-- **Time range**: presets or custom, 24 hours by default. Results are newest first by default (timestamp, level and service are sortable), and **Load 50 more** fetches more.
+- **The filter bar**: typed text searches the message (the body). Picking or typing a field instead, such as `service is payments` or `service!=payments`, adds a filter. Each filter is a pill whose field, comparison and value can be clicked to change. On ClickHouse a single-word body search is a fast whole-word match that is case sensitive (`timeout` does not find `Timeout` or `timeouts`). Anything longer, and every search on SQLite and DuckDB, is a case-insensitive substring match.
+- **Level**: a threshold from TRACE to FATAL.
+- **Service**, **Scope**, **Trace ID**, **Span ID** and **Exact message**, with **is** and **is not**. Service and Scope also take **contains** and **doesn't contain**.
+- **Attribute filters**: any `resource.*`, `scope.*` or log attribute key (typed as `log.<key>`), with the same four comparisons, or **exists** / **doesn't exist**, which match on the key alone. **is not** is how teams mute a noisy logger. In an expanded log row, the filter icon on an attribute offers the same operators for that value and key, and the body, trace id, span id and scope tiles filter on an exact match in one click. A log attribute whose own key starts with `resource.` or `scope.` is shown as `log.<key>`.
+- **Time range**: presets or custom, 24 hours by default. Results are newest first by default (timestamp, level and service are sortable), and scrolling to the end of the list loads more.
 
 Filters are kept in the URL, so a filtered view can be shared.
 
 **Charting attribute values**: on an attribute whose value is a number, the tile menu offers **Chart values**. The chart covers the logs the current filters select. **Over time** draws, per time slice, the average, P50, P95, P99, minimum, maximum, sum and count (average and maximum by default; hover for one slice, drag to zoom). **Distribution** counts the values in round bins and marks P50, P95 and P99. Only JSON-style numbers (`12`, `-3.5`, `1e3`) are charted; the chart says how many values were not numbers. Dashboard only.
 
-**Saved filters** (button at the right of the filter pills) store the search, severity, service and attribute filters and an open chart under a name, optionally with the time range. They belong to the project and every member sees them; read-only members can apply but not change them. Names are unique per project, ignoring case, at most 100 per project. Dashboard only.
+**Saved filters** (next to the search bar) store the search, its filters and an open chart under a name, optionally with the time range. A **Personal** filter (the default) is visible only to the person who saved it, read-only members included. A **Shared** one is visible to everyone in the project, and changing it needs write access. Names are unique within each list, ignoring case, at most 100 per list and page. Dashboard only.
 
 **Live** turns the page into a live tail. It polls every 5 seconds, prepends new records and keeps up to 2000 rows. It works with preset ranges only, honours every filter, holds the scroll position while reading, and changing the sort stops it.
 

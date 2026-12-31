@@ -24,7 +24,7 @@ Traceway turns OTel spans into five distinct concepts, each with its own dashboa
 |---|---|---|
 | **Endpoint** | Endpoints (P50/P95/P99, error rates, Apdex) | Root spans that look like HTTP requests |
 | **Task** | Tasks (background jobs, cron, consumers) | `CONSUMER`-kind spans |
-| **Span** | Endpoint/Task detail -> Spans tab (waterfall) | Child spans (DB queries, outgoing calls, custom work) |
+| **Span** | Endpoint/Task detail -> Spans card (waterfall) | Child spans (DB queries, outgoing calls, custom work) |
 | **Issue** | Issues (grouped errors with stack traces) | `exception` events on spans |
 | **AI Trace** | AI Traces (tokens, cost, model) | Spans with `gen_ai.*` attributes |
 
@@ -255,7 +255,7 @@ After wiring up any project, confirm in the dashboard (or via `traceway` CLI):
 2. **Endpoints page**: status codes are non-zero.
 3. **Tasks page**: each scheduled job appears under one stable name after triggering it. (Dashboard only for the grouped list. The CLI has `traceway tasks show <taskId> --recorded-at <ts>` for a single run, but no task list command.)
 4. **Issues page**: a deliberately thrown error shows up with a readable stack trace.
-5. **Endpoint detail -> Spans tab**: DB queries appear as children showing the SQL text.
+5. **Endpoint detail -> Spans card**: DB queries appear as children showing the SQL text.
 
 With the `traceway` CLI (`--since` takes relative ranges like `1h`, `24h`, `7d`):
 

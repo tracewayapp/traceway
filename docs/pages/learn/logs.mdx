@@ -54,9 +54,7 @@ Traceway supports six severity levels, matching the OpenTelemetry specification:
 
 If your SDK sends only a severity number (no text), Traceway assigns the text level based on the number's range. If the exporter supplies only severity text, the stored number remains 0. The dashboard recognizes standard text levels when assigning badges and volume-chart buckets.
 
-The severity dropdown on the Logs page filters by threshold. Picking `WARN+` keeps records with severity number 13 or higher. A text-only warning therefore appears with a warning badge but falls outside that numeric filter.
-
-<img src="/logs/logs-severity-filter.png" alt="Severity threshold dropdown" style={{ maxWidth: '560px', width: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={1148} height={748} decoding="async" loading="lazy" />
+The **Level** filter on the Logs page is a threshold: **Level is at least WARN** keeps records with severity number 13 or higher. A text-only warning therefore appears with a warning badge but falls outside that numeric filter.
 
 ## Attributes: Resource, Scope, Log
 
@@ -114,7 +112,7 @@ The **Logs** page supports filtering and search across all three attribute layer
 - **Attribute filters**: match on any `resource.*`, `scope.*`, or log attribute key, with the same four comparisons, or on whether the key is there at all.
 - **Time range**: pick from presets (24h, 7d, 30d) or a custom window, or drag across the [volume chart](#log-volume).
 
-All filters combine, and each except the severity threshold and the body search can be used more than once, up to 20 in all beside the attributes. Results load newest first, and a "Load more" button at the end of the list fetches older records in the same query.
+All filters combine, and each except the severity threshold and the body search can be used more than once, up to 20 in all beside the attributes. Results load newest first, and scrolling to the end of the list fetches older records in the same query.
 
 ### Attribute Filters
 

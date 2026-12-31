@@ -15,15 +15,15 @@ Setup order: create a team, build its schedule, create a policy whose first step
 
 ## Where it lives
 
-**On-Call** in the project sidebar (`/on-call`), with a badge counting the project's open pages. Five tabs:
+**On-Call** in the project sidebar, with a badge counting the project's open pages. It has five pages:
 
-| Tab | What it shows |
+| Page | What it shows |
 |---|---|
-| **Pages** (default) | The page queue. Filters: All active (open or acknowledged), Open, Acknowledged, Resolved. Columns: severity, subject, level ("L2 of 3", "exhausted", "repeat N"), age, events, status, who acknowledged or resolved, actions. Rows can be selected for bulk acknowledge or resolve. |
-| **Overview** | Per team and per schedule: who is on call now, until when, and who is next |
-| **Teams** | Teams with members, owned projects and schedules |
-| **Schedules** | Schedules with their rendered timeline and overrides |
-| **Policies** | Escalation policies with their chain |
+| **Pages** (`/on-call`) | The page queue. Filters: All active (open or acknowledged), Open, Acknowledged, Resolved. Columns: severity, subject, level ("L2 of 3", "exhausted", "repeat N"), age, events, status, who acknowledged or resolved, actions. Rows can be selected for bulk acknowledge or resolve. |
+| **Overview** (`/on-call/overview`) | Per team and per schedule: who is on call now, until when, and who is next |
+| **Teams** (`/on-call/teams`) | Teams with members, owned projects and schedules |
+| **Schedules** (`/on-call/schedules`) | Schedules with their rendered timeline and overrides |
+| **Policies** (`/on-call/policies`) | Escalation policies with their chain |
 
 Teams, schedules and policies belong to the **organization**, so the page has an organization switcher. Pages belong to a project. The organization's **On-Call** page lists pages from every project (`organization.md`). The issue page shows the team that owns the project and who is on call for it now.
 
@@ -94,7 +94,7 @@ Page messages start with `[Page]`, or `[Page - escalation L2]` for later steps, 
 
 ## Contact methods and notification rules
 
-Personal settings under **Account** (tabs **Contact Methods** and **Notification Rules**). Only the person can see or change their own.
+Personal settings: **Contact Methods** and **Notification Rules** in the menu behind your name at the bottom of the sidebar. Only the person can see or change their own.
 
 | Contact method | Configuration |
 |---|---|

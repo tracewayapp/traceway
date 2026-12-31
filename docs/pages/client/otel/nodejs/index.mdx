@@ -354,7 +354,7 @@ Telemetry is batched, so give it about 10 seconds, or stop the app and let the s
 
 1. **Endpoints.** Hit a parametrized route three times with different values, for example `/api/users/101`, `/api/users/202`, `/api/users/303`. You should see **one** row, `GET /api/users/:id`, with a count of 3. Three separate rows means the ESM loader hook is missing.
 2. **Issues.** `/test-error` shows up as an Issue with a stack trace, and its Endpoints row reports status 500.
-3. **Logs on the trace.** Open the endpoint's trace detail page and switch to the **Logs** tab. A log emitted inside the handler is listed there, because it carries the same trace id. See [Logs](/client/otel/nodejs/logs) for the pipeline.
+3. **Logs on the trace.** Open a request of the endpoint and scroll to the **Logs** card below its spans. A log emitted inside the handler is listed there, because it carries the same trace id. See [Logs](/client/otel/nodejs/logs) for the pipeline.
 4. **Tasks.** A span started with `kind: SpanKind.CONSUMER` shows up under Tasks by its span name.
 
 ## Next Steps

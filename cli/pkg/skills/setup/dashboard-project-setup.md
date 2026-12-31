@@ -18,7 +18,7 @@ Before the user creates anything, show the exact planned structure:
 
 | Order | Project name | Framework to select | Repository component | Signals | Credentials |
 |---|---|---|---|---|---|
-| 1 | `Product Backend` | OpenTelemetry | API, workers, scheduler, AI calls, backend hosts | Endpoints, tasks, AI traces, issues, logs, application and host metrics | Runtime token |
+| 1 | `Product Backend` | OpenTelemetry | API, workers, scheduler, AI calls, backend hosts | Endpoints, tasks, AI traces, issues, logs, application and host metrics | Runtime token + upload token for server-side JavaScript source maps |
 | 2 | `Product Web` | Detected browser framework | Browser application | Browser issues, web vitals, replay, source-mapped stacks | Runtime token + upload token |
 | 3 | `Product Mobile` | Detected mobile framework | Independently released mobile app | Mobile issues/crashes, replay where supported, symbolicated stacks | Runtime token + upload token when symbols are needed |
 
@@ -66,7 +66,7 @@ Do not ask the user to paste tokens into chat. Ask them to set the values in the
 | Browser project token | Browser SDK (`token`) | Build-time public configuration; never reuse the backend token. Follow the framework's public environment-variable prefix. |
 | Mobile project token | Flutter, Android, iOS and React Native SDK (`token`) | Build configuration (`.env` with `--dart-define-from-file`, `local.properties`, an untracked `.xcconfig`, Expo's `.env.local`); never reuse the backend or browser token. |
 | Server URL | Browser, Flutter, Android, iOS and React Native SDK (`baseUrl`) and every uploader | Only for a self-hosted server; Traceway Cloud is the SDK default. Not a secret. |
-| Upload token | Browser and React Native source maps, mobile debug symbols and mappings | CI secret. Open **Connection > Manual** and use **Source Map Upload** or **Symbol Upload**. Browser, Flutter, Android and iOS projects start with a token. For React Native select **Generate Upload Token** if needed. Never embed it in the application. |
+| Upload token | JavaScript source maps, mobile debug symbols and mappings | Keep in CI. Each project needs its own token for uploads. |
 
 Runtime credentials take explicit component names. Adapt these to the repository's conventions:
 
@@ -80,7 +80,9 @@ EXPO_PUBLIC_TRACEWAY_TOKEN      # React Native (Expo) .env.local
 
 These are the names the project's Connection page shows in its start snippet, so a value copied from there matches. The platform files (`frontend-js.md`, `flutter.md`, `android.md`, `ios.md`) show how each app reads them.
 
-**Upload tokens do not get invented names.** Each uploader reads one fixed variable, so a component-specific name only works when it is passed through explicitly:
+Open **Connection > Manual** to find the upload token. For a JavaScript backend, choose **Node.js** and open **Source Map Upload**. Browser and React Native projects have **Source Map Upload** directly under **Manual**. Flutter, Android and iOS use **Symbol Upload**.
+
+New browser, Flutter, Android and iOS projects get a token automatically. Choose **Generate Upload Token** only if there's no existing token. Use the variable the uploader reads, or pass a component-specific secret explicitly.
 
 | Uploader | Reads | Also reads |
 |---|---|---|
@@ -134,7 +136,7 @@ Before implementation, confirm:
 - The backend project's framework is OpenTelemetry.
 - Browser and mobile projects do not reuse the backend token.
 - APIs, workers, schedulers, AI calls, and the host agent are mapped to the same backend token unless the user confirmed a real isolation boundary.
-- Every frontend or symbolicated mobile build has its own upload token stored as a CI secret, under the name its uploader reads or passed explicitly with `--token`.
+- Each build that uploads source maps or debug symbols uses its own project's upload token from CI.
 - Environment-variable names are agreed, even if live values are not available in the current shell.
 
 Do not block code changes merely because live values are unavailable. Implement configuration through the agreed variables, then tell the user exactly which variables must be populated before live verification.

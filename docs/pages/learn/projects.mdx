@@ -62,7 +62,13 @@ Repeat for each project, using its own token in the corresponding app.
 | Mobile project token | Authenticates the Flutter, Android, iOS or React Native SDK (`token`) | Mobile build configuration; never reuse another project's token |
 | Upload token | Uploads source maps, Flutter symbols, iOS dSYMs, or Android R8 mappings | CI secret; never embed it in the application |
 
-Open **Connection > Manual** to copy the upload token. Look under **Source Map Upload** for a browser or React Native project and **Symbol Upload** for Flutter, iOS or Android. If the project has no token yet, select **Generate Upload Token**. Regenerating a token invalidates the old one immediately, so update the CI secret at the same time.
+Open **Connection > Manual** in the project that will receive the files.
+
+- **JavaScript backend.** Choose **Node.js** in the OpenTelemetry project to see **Source Map Upload**. For a Next.js app, [upload browser maps](/client/js-sdk/sourcemap-upload#getting-an-upload-token) to the React project. Use the backend project for any server maps.
+- **Browser or React Native.** Open **Source Map Upload**.
+- **Flutter, iOS or Android.** Open **Symbol Upload**.
+
+New browser, Flutter, Android and iOS projects already have an upload token. If your project has none, select **Generate Upload Token**. Regenerating one invalidates the old token immediately, so update your CI secret at the same time.
 
 In a monorepo, give each runtime token its own name.
 

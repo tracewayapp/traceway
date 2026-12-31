@@ -67,7 +67,9 @@ Choose how to connect the current project.
 
 Use the bundler's public prefix for browser variables, `--dart-define-from-file` for Flutter, `local.properties` and `buildConfigField` for Android, or `Traceway.xcconfig` and `Info.plist` for iOS. Expo uses `EXPO_PUBLIC_` in `.env.local`. React Native replay requires a rebuilt app and, with Expo, a development build.
 
-Under **Manual**, use **Source Map Upload** for browser and React Native projects or **Symbol Upload** for Flutter, Android and iOS. New projects in these groups already have an upload token except for React Native. If it's missing, select **Generate Upload Token**. Keep this token in CI. Regenerating it invalidates the previous one. Read-only members cannot see or generate it.
+For source maps, open **Connection > Manual**. Select **Node.js** in an OpenTelemetry project to reveal **Source Map Upload**. Browser and React Native projects show that card directly. Flutter, Android and iOS use **Symbol Upload**.
+
+New browser, Flutter, Android and iOS projects already have an upload token. If the project has none, select **Generate Upload Token**. Store it in CI. Regenerating it invalidates the previous one. Read-only members cannot see or generate it.
 
 ## Account (`/account`)
 

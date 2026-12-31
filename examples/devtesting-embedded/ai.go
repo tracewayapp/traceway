@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"html/template"
@@ -20,6 +21,8 @@ import (
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
 )
+
+const aiAPINetwork = "aiapi-network"
 
 // The first configured provider wins. Select its credentials and model together
 // so the chat page, the gateway request and the gen_ai span always agree.
@@ -39,6 +42,7 @@ var chatProviders = []struct {
 	{"HOPSCOTCH", "hopscotch", "https://api.hopscotchlabs.ai/v1/chat/completions", "z-ai/glm-5.3"},
 	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
 	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
+	{"AIAPI_NETWORK", aiAPINetwork, "https://api.aiapi.network/v1/chat/completions", "deepseek-v4.1-flash"},
 }
 
 type chatGateway struct {
@@ -67,7 +71,17 @@ func missingChatKeyMessage() string {
 	return "To enable chat, set one provider key in examples/devtesting-embedded/.env (" + strings.Join(keys, ", ") + ")."
 }
 
-var aiHTTPClient = &http.Client{Timeout: 120 * time.Second}
+var aiHTTPClient = &http.Client{
+	Timeout: 120 * time.Second,
+	// A 307 or 308 can resend both the bearer token and the conversation.
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		origin := via[0].URL
+		if req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host || len(via) >= 10 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	},
+}
 
 // --- Gateway wire types (OpenAI chat-completions compatible) ---
 
@@ -103,10 +117,11 @@ type orToolDef struct {
 }
 
 type orRequest struct {
-	Model    string      `json:"model"`
-	Messages []orMessage `json:"messages"`
-	Tools    []orTool    `json:"tools,omitempty"`
-	Usage    struct {
+	Model     string      `json:"model"`
+	Messages  []orMessage `json:"messages"`
+	Tools     []orTool    `json:"tools,omitempty"`
+	MaxTokens int         `json:"max_tokens,omitempty"`
+	Usage     struct {
 		Include bool `json:"include"`
 	} `json:"usage"`
 }
@@ -121,15 +136,31 @@ type orResponse struct {
 	Model   string     `json:"model"`
 	Choices []orChoice `json:"choices"`
 	Usage   struct {
-		PromptTokens          int64   `json:"prompt_tokens"`
-		CompletionTokens      int64   `json:"completion_tokens"`
-		TotalTokens           int64   `json:"total_tokens"`
-		Cost                  float64 `json:"cost"`
-		TotalCostMicrodollars *int64  `json:"total_cost_microdollars"`
+		PromptTokens          int64           `json:"prompt_tokens"`
+		CompletionTokens      int64           `json:"completion_tokens"`
+		TotalTokens           int64           `json:"total_tokens"`
+		Cost                  *float64        `json:"cost"`
+		CostUSD               json.RawMessage `json:"cost_usd"`
+		TotalCostMicrodollars *int64          `json:"total_cost_microdollars"`
 	} `json:"usage"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error"`
+	Error *struct{} `json:"error"`
+}
+
+func (r *orResponse) totalCost(system string) (float64, bool) {
+	if micros := r.Usage.TotalCostMicrodollars; system == "trustedrouter" && micros != nil {
+		return float64(*micros) / 1_000_000, true
+	}
+	cost := r.Usage.Cost
+	// Other gateways may use cost_usd for an unrelated value of a different type.
+	if system == aiAPINetwork && cost == nil && len(r.Usage.CostUSD) != 0 {
+		if err := json.Unmarshal(r.Usage.CostUSD, &cost); err != nil {
+			return 0, false
+		}
+	}
+	if cost == nil || *cost < 0 {
+		return 0, false
+	}
+	return *cost, *cost > 0 || system == aiAPINetwork
 }
 
 func mustSchema(v string) json.RawMessage { return json.RawMessage(v) }
@@ -234,6 +265,10 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	gateway := cc.gateway
 	reqBody := orRequest{Model: gateway.model, Messages: messages, Tools: agent.Tools}
 	reqBody.Usage.Include = true
+	if gateway.system == aiAPINetwork {
+		// AI API uses the output limit to size its credit reservation.
+		reqBody.MaxTokens = 2000
+	}
 
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
@@ -262,35 +297,40 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+gateway.apiKey)
 	// X-Title is optional app attribution. Keep it for the existing gateways.
-	if gateway.system != "trustedrouter" {
+	if gateway.system != "trustedrouter" && gateway.system != aiAPINetwork {
 		httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
 	}
 
-	httpResp, err := aiHTTPClient.Do(httpReq)
-	if err != nil {
+	// Error bodies and malformed redirect URLs can echo credentials. Errors
+	// reach unauthenticated callers and, for sub-agents, the next prompt.
+	fail := func(reason string) (*orResponse, error) {
+		err := fmt.Errorf("%s: %s", gateway.system, reason)
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
+
+	httpResp, err := aiHTTPClient.Do(httpReq)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fail("request timed out")
+	}
+	if err != nil {
+		return fail("request failed")
+	}
 	defer httpResp.Body.Close()
+	if status := httpResp.StatusCode; status < 200 || status >= 300 {
+		return fail(fmt.Sprintf("HTTP %d %s", status, http.StatusText(status)))
+	}
 
 	body, err := io.ReadAll(httpResp.Body)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, err
+		return fail("could not read response")
 	}
-
 	var resp orResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("%s returned non-JSON (%d): %.300s", gateway.system, httpResp.StatusCode, string(body))
+		return fail("invalid chat response")
 	}
-	if resp.Error != nil {
-		span.SetStatus(codes.Error, resp.Error.Message)
-		return nil, fmt.Errorf("%s error: %s", gateway.system, resp.Error.Message)
-	}
-	if len(resp.Choices) == 0 {
-		span.SetStatus(codes.Error, "no choices in response")
-		return nil, fmt.Errorf("%s returned no choices (%d): %.300s", gateway.system, httpResp.StatusCode, string(body))
+	if resp.Error != nil || len(resp.Choices) == 0 {
+		return fail("no chat completion returned")
 	}
 
 	completionJSON, _ := json.Marshal(map[string]any{"choices": resp.Choices})
@@ -302,10 +342,8 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		attribute.String("gen_ai.response.finish_reason", resp.Choices[0].FinishReason),
 		attribute.String("gen_ai.completion", string(completionJSON)),
 	)
-	if micros := resp.Usage.TotalCostMicrodollars; gateway.system == "trustedrouter" && micros != nil {
-		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", float64(*micros)/1_000_000))
-	} else if resp.Usage.Cost > 0 {
-		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", resp.Usage.Cost))
+	if cost, ok := resp.totalCost(gateway.system); ok {
+		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", cost))
 	}
 
 	return &resp, nil

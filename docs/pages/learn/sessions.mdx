@@ -4,78 +4,76 @@ description: "Open a browser or mobile session to follow its timeline of errors,
 
 # Sessions & Replay
 
-Sessions and replay are the investigation layer of [Real User Monitoring (RUM)](/learn/rum). Start with frontend performance across your users, then open a slow-session exemplar or an issue to investigate an individual experience. Metrics do not require every session to have a replay; recording depends on your SDK and Data Collection settings.
+A **session** groups one visit in a browser tab or one period of activity in a mobile app. A **replay** shows what happened on screen. A session can have errors, performance data and events even when it has no replay.
 
-A **session** groups one visit to a browser app, typically the lifetime of an open tab, or one stretch of use of a mobile app. Its metadata, events and errors can exist without an uploaded replay. Where an [Issue](/learn/issues) shows you a single moment that something broke, a session helps you investigate the journey: what the user clicked, navigated to, scrolled past, and saw on screen, with the same console logs and network calls layered on top.
-
-Sessions are emitted by the JavaScript SDK and its framework wrappers (React, Vue, Svelte, jQuery), and by the [Flutter](/client/flutter), [iOS](/client/ios) and [Android](/client/android) SDKs 2.x and the [React Native](/client/react-native) SDK 2.1 or later. The 2.x SDKs report every session unless `sessions: false` is set, and keep the replay on the device until an error, a trigger or a capture asks for it (see [Remote SDK Config](/learn/remote-config)). The legacy 1.x SDK emits sessions only when **always-on session recording** is enabled (`recordAllSessions: true`). The app SDKs record replay differently from a browser, since an app has no DOM; see [Replay in apps](#replay-in-apps). The Sessions page is shown for browser, Flutter, iOS, Android and React Native projects; backend projects have none.
+Open **Sessions** in a browser or mobile project, or follow a session link from an [issue](/learn/issues) or a [Real User Monitoring](/learn/rum) chart. Look for the last action before an error, then check the log or network request at that point.
 
 ## Sessions vs. Exception Clips
 
-Traceway's browser SDK has always shipped a short rrweb clip alongside every captured exception: the rolling window of events from just before the error fired. That clip stays on the issue detail page; it answers "what did the page look like the moment things went wrong?".
+Start on the issue page for the moments before a failure. Open the session to see what the user did before and after it, as far as the SDK recorded.
 
-A session is the larger envelope around those moments:
-
-| | Exception Clip | Session |
+| | Exception clip | Session |
 |---|---|---|
-| Default behaviour | On (rolling window flushed with a captured exception; 2.x uploads at most one clip per 5 seconds and 20 per session) | 2.x: the session is reported, its full replay is uploaded only with `recordAllSessions: true` or a remote config rule. 1.x: off (opt in with `recordAllSessions: true`) |
-| Scope | The seconds before an exception: 30 s with 2.x (on Flutter, Android and iOS at most the frames of the replay ring, `maxBufferFrames`), about 10 s with 1.x | Entire tab lifetime, capped at 60 min |
-| Storage | The clip's segments, tagged with the exception (1.x: one file per exception) | One file per segment (~30 s in the browser, up to 10 s in apps), many per session |
-| When uploaded | At exception capture | Continuously, every segment rotation |
-| Where surfaced | Inline on the issue page | Sessions list + dedicated detail page; linked from issues |
+| Where to look | Inline on the issue page | **Sessions**, or **View full session** on a linked issue |
+| Time covered | Up to 30 seconds before an error in current SDKs | Up to 60 minutes by default |
+| Default upload | A clip when an error triggers replay, subject to capture limits | Session metadata and aggregate metrics. Full replay stays off unless enabled. |
+| Storage | Recording segments linked to the exception | Segments uploaded while replay streams |
 
-Both can coexist: an exception fired during a session gets its inline clip on the issue page **and** a "View full session →" link to the parent session.
+The browser, Flutter, Android and iOS SDKs (2.x) and React Native SDK (2.1 or later) report sessions by default. You can disable sessions with `sessions: false`. To stream full replay, set `recordAllSessions: true` or use a [Data Collection rule](/learn/remote-config). A [capture](/learn/remote-config#captures) can also stream replay for a limited time.
+
+The built-in error trigger limits replay clips to one every five seconds and 20 per session. A mobile clip can be shorter if the frame buffer fills (`maxBufferFrames` defaults to 150). The legacy 1.x browser SDK records about 10 seconds per error and reports sessions only with `recordAllSessions: true`.
 
 ## What a Session Records
 
-The recording uses [rrweb](https://github.com/rrweb-io/rrweb) to capture DOM mutations, input events, mouse movement, and viewport changes. Replay is a faithful reconstruction: text, layout, scrolling, hover states, even mouse trails. Privacy classes work the same way they do for exception clips: `traceway-mask` replays an element's text as `*` and its images as empty boxes, and `traceway-blank` replays an empty box of the element's size (browser SDK 2.1.0 and later); rrweb's `rr-mask`, `rr-block` and `rr-ignore` keep working in 2.x and 1.x. See [Session Replay](/client/js-sdk/session-replay#privacy) for the classes and input masking in 2.x. Pictures outside a mask load from their URLs when the replay plays; the `replay.images` setting turns them into empty boxes (`off`) or adds small copies of the page's own pictures to the recording (`always`), see [`images`](/learn/remote-config/reference#replay).
+In a browser, [rrweb](https://github.com/rrweb-io/rrweb) records changes to the page, input events, pointer movement and scrolling. The player reconstructs the page from those events.
 
-With the 2.x SDK, segments carry the recording only. Console lines, `log()` lines, navigation, clicks and app events (`track(...)`, `recordAction(...)`) are stored as log records and `fetch` / `XMLHttpRequest` calls as spans, tagged with the session id, and the session page reads them from there; which of them leave the browser is set per signal by [Remote SDK Config](/learn/remote-config).
+Use [privacy masks](/client/js-sdk/session-replay#privacy) to control what appears in the recording. In browser SDK 2.1 or later, `traceway-mask` replaces text with asterisks and hides images. `traceway-blank` replaces the whole element with an empty box of the same size. The rrweb classes `rr-mask`, `rr-block` and `rr-ignore` also work in 1.x and 2.x.
 
-With the legacy 1.x SDK, each segment carries them alongside the rrweb stream:
+By default, the player loads unmasked images from their URLs. Set [`replay.images`](/learn/remote-config/reference#replay) to `off` for empty boxes or `always` to include small copies of eligible images.
 
-- **Logs**: every `console.{debug,log,info,warn,error}` call recorded during the segment window.
-- **Actions**: `fetch` / `XMLHttpRequest` calls, History API navigations, and any `recordAction(...)` breadcrumbs.
-
-Either way, the dashboard's session detail page renders them as **Logs** and **Actions** tabs below the player, scrub-synced to the replay timeline.
+The **Logs** and **Actions** tabs below the player follow the replay timeline. In 2.x, console lines, navigation, clicks and custom events arrive as log records. Network requests arrive as spans. The session ID ties them to the recording. [Collection settings](/learn/remote-config) determine which events reach Traceway. In 1.x the segments themselves contain logs and actions.
 
 ### Replay in apps
 
-The iOS and Android SDKs record the screen as a **wireframe**: the view hierarchy (UIKit and SwiftUI on iOS, views and Jetpack Compose on Android) is converted to HTML boxes, text and placeholders and recorded as rrweb events, so the same player as a browser session replays it. The Flutter SDK records a wireframe of the widget tree the same way, by default. All three capture at most 5 times a second and only when the screen changed, in one short read of the main thread per capture and at most 100 ms of it in any second, and stream segments of up to 10 seconds. The rules are on each platform's Configure Session Capture page ([Flutter](/client/flutter/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app), [Android](/client/android/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app), [iOS](/client/ios/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app)), and what they cost on [SDK Performance](/learn/rum-performance). The player's header shows the platform's icon and **Wireframe replay** instead of a page address. A wireframe carries small pictures of the images on screen when the `replay.images` setting and the app's `replayImages` option allow them (on Wi-Fi by default), never a screenshot; otherwise images are grey placeholders (see [`images`](/learn/remote-config/reference#replay)). While the soft keyboard is up, all three draw a neutral **Keyboard** box where it covers the app; its keys are never recorded. Text typed into fields is masked unless a rule sets `replay.maskAllInputs: false`, and a mask in the app blanks or blurs a view: `TracewayMask` or a `ValueKey('traceway-mask')` in Flutter, `view.tracewayMask`, `Modifier.tracewayMask()` or an `android:tag` / `testTag` of `traceway-mask` on Android, `tracewayMask` or an `accessibilityIdentifier` of `traceway-mask` on iOS (`traceway-blank` for the blank mode).
+A **wireframe replay** reconstructs the screen from the app's views or widgets. The player shows boxes, text and placeholders. React Native uses the same native recorders as Android and iOS.
 
-The React Native SDK records with these same Android and iOS recorders, which read the native views React Native renders to; see [Session replay](/client/react-native#session-replay).
+| App | What the recorder reads | How to mask a view |
+|---|---|---|
+| [Flutter](/client/flutter/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app) | Widget tree | `TracewayMask` or `ValueKey('traceway-mask')` |
+| [Android](/client/android/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app) | Views and Jetpack Compose | `view.tracewayMask`, `Modifier.tracewayMask()` or a `traceway-mask` tag |
+| [iOS](/client/ios/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app) | UIKit and SwiftUI | `tracewayMask` or a `traceway-mask` accessibility identifier |
+| [React Native](/client/react-native#privacy-masks) | Native Android and iOS views | `TracewayMask` |
 
-Video is Flutter only: with the `traceway_video` add-on package and `screenCaptureMode: video` (or a rule's `replay.captureMode: "video"`), the Flutter SDK records MP4 clips from the device's hardware encoder (Android, iOS, macOS), and the player shows **Flutter Screen Recording**. One session's replay is all video or all wireframe. The iOS, Android and React Native SDKs always record a wireframe and ignore `replay.captureMode`. Every app SDK uploads a clip before each exception, and consecutive segments while a capture or a rule streams replay.
+By default, the wireframe recorder captures screen changes up to five times per second. It budgets 100 ms of UI time per second. A slow read can take longer and delay the next capture. See [SDK Performance](/learn/rum-performance) for measurements.
 
-In an app, a click row of the **Actions** tab is a tap and reads as the control that handled it, what it shows and the screen it was on, for example `Tap MaterialButton#pay “Pay now” on /CheckoutActivity`. The selector is the one the SDK recorded, so it can be copied into a [recording trigger](/learn/remote-config/trigger-sequences) step as it is, and a trigger's click steps show as `tap(…)` on the session's recording-reason tags.
+Inputs are masked by default. The keyboard appears as a neutral **Keyboard** box. Unmasked images appear as small copies when the app's `replayImages` option and [`replay.images`](/learn/remote-config/reference#replay) allow them, or as placeholders. On a metered connection, Flutter can keep a network image's URL. The default allows copies on unmetered connections.
+
+**Flutter video.** With the `traceway_video` add-on on Android, iOS or macOS, set `screenCaptureMode` to video or use `replay.captureMode: "video"` in a rule. The player shows **Flutter Screen Recording**. One session uses a single format. The Android, iOS and React Native SDKs always record wireframes.
+
+**Taps.** An **Actions** entry such as `Tap MaterialButton#pay “Pay now” on /CheckoutActivity` identifies the control and screen. Copy its selector into a [recording trigger](/learn/remote-config/trigger-sequences) to capture the same action again.
 
 ## Session Lifecycle
 
-With the 2.x SDK, a session begins whenever the SDK initializes, `recordAllSessions` or not, unless `sessions: false` is set. The session is kept per tab: a page load in the same tab continues it while it is within the inactivity timeout and the maximum duration below, and starts a new one otherwise. The Flutter, Android and iOS SDKs 2.x keep the session on disk with the same two limits, so a restart of the app within them continues it; their activity is a tap, a screen change or the app returning to the foreground.
+The SDK starts a session when it initializes. By default, 15 minutes without activity or 60 minutes in total ends the session. The next activity starts another one.
 
-With the legacy 1.x SDK, a session begins when the SDK initializes with `recordAllSessions: true` (or when the page is restored from the bfcache after a back/forward navigation; a fresh `sessionId` is generated each time).
+- **Browsers** keep a session per tab. A reload in the same tab can continue the session within both limits. The legacy 1.x SDK starts a new session on each page load when always-on recording is enabled.
+- **Mobile apps** can resume a saved session after a restart within the same limits. Screen changes, taps and returning to the foreground count as activity.
 
-It ends on the first of:
+A tab or app can close before the SDK reports the end. For sessions with replay, Traceway uses the last recorded activity once no segment has arrived for 15 minutes. It also ignores a close reported 15 minutes or more after that activity.
 
-| Trigger | When | Behaviour |
-|---|---|---|
-| **Inactivity timeout** | 15 minutes without user activity (2.x: the last pointer, key, scroll or touch event; 1.x: the last DOM event rrweb observed) | Session is closed; subsequent activity opens a new one |
-| **Maximum duration** | 60 minutes from session start | Hard cap regardless of activity |
-| **Page unload** | `pagehide` fires (close tab, hard refresh, navigate away) | Final segment is drained, closing payload sent via `fetch keepalive`. With 2.x, the next page load in the same tab reopens the session if it is still within the two limits above |
-
-The closing payload is not guaranteed to arrive: the browser can be force-quit before `pagehide` runs, mobile browsers freeze background tabs without firing it, and the flush itself can be dropped. The backend therefore does not depend on it. Once no replay segment has arrived for 15 minutes, the session ends at the time of its last recorded segment. A close reported more than 15 minutes after the last segment, which is what the inactivity timer sends from a tab that sat frozen in the background, is replaced the same way, so the duration reflects activity rather than time the tab spent unattended. Replay segments recorded more than 65 minutes after a session started (the 60 minute cap plus slack for a late timer) are not part of it: browser SDK versions up to 1.2.0 kept uploading segments under an ended session for as long as the tab stayed open, and those sessions end at their last recorded activity within the first 65 minutes. A session with no recorded segments and no close is shown as **No recording**.
+The server allows five minutes of slack beyond the SDK's hour limit. Segments recorded more than 65 minutes after the session started are excluded, even if an older browser SDK kept sending them. An inactive session with no segments and no close appears as **No recording**.
 
 ## Attributes
 
-Every session ships with a context map. Three layers contribute:
+A session includes attributes from the SDK and your app. You can also add attributes to one exception.
 
-1. **Auto-collected defaults**: the browser SDK stamps `url`, `path`, `referrer`, `userAgent`, `language`, `platform`, `viewport`, `screen`, and `timezone` from `window` / `navigator`; exceptions, messages, log lines and actions also carry the screen they happened on (`app.screen.name`, `app.screen.route`, `app.screen.previous`, `app.screen.duration_ms`, see [Screen Context](/learn/issues#screen-context)). The Flutter, Android and iOS SDKs send their resource attributes instead (`os.*`, `device.*` and the others listed in each SDK's guide), and the session takes them over. The backend additionally stamps `client.ip` from the request.
-2. **Global scope**: anything set via `setAttribute("user.id", "u_42")` / `setAttributes({ tenant: "acme" })` on the SDK. These refresh the open session and flow through subsequent sessions and exceptions. You can also pass `attributes` at initialization.
-3. **Per-call attributes**: `captureExceptionWithAttributes(err, { … })` for exceptions only.
+1. **SDK defaults.** Browsers supply `url`, `path`, `referrer`, `userAgent`, `language`, `platform`, `viewport`, `screen` and `timezone` when available. Mobile SDKs send device and OS attributes. The server adds `client.ip` from the request.
+2. **App attributes.** Pass `attributes` at initialization or call `setAttribute("user.id", "u_42")` or `setAttributes({ tenant: "acme" })`. Changes update the open session and apply to subsequent sessions and exceptions.
+3. **Exception attributes.** Use `captureExceptionWithAttributes(err, { … })` for values that belong only to that error.
 
-Layering: defaults → global scope → per-call. Higher layers win on key collision.
+If a key appears more than once, the last layer wins. For the screen where an exception, log or action occurred, see [Screen Context](/learn/issues#screen-context).
 
-See the framework-specific guides for the API:
+The framework guides cover each API.
 
 - [JS SDK initialization](/client/js-sdk/initialization)
 - [React](/client/react/provider): `setAttribute*` plus the `<TracewayAttributes>` component / `useTracewayAttributes` hook for declarative reactive scope
@@ -85,13 +83,13 @@ See the framework-specific guides for the API:
 
 ## Filtering Sessions
 
-The Sessions page in the dashboard accepts:
+On **Sessions**, use the filter bar to narrow the list.
 
 - **Search**: paste a full session UUID for an exact match, or search a partial session ID, IP address, or attribute value (such as a user ID or email). Text search ignores case.
 - **Attribute filters** can be added from the [filter bar](/learn/logs#searching-logs) or a session row. Enter a key followed by `:` for values from matching sessions. Choose **is**, **is not**, **contains**, or **doesn't contain**. **is** is case-sensitive; **contains** ignores case and treats characters such as `%` literally. Excluded filters also include sessions without that attribute.
 - **Filter pills**: click a part of a pill to change it or its × to remove it. All filters and the search combine with AND. Filters are stored in the URL for sharing and back/forward navigation.
 
-For example, attach identity in your browser app:
+For example, you can add a user ID and a tenant to the open session.
 
 ```javascript
 import { init, setAttributes, clearAttributes } from "@tracewayapp/frontend";
@@ -112,24 +110,27 @@ Then add `user.id=u_42` to find that user's sessions, or combine `tenant=acme` w
 
 Older SDKs that omit session attributes remain supported.
 
+## Visitor Paths
+
+In a browser project, open **Visitor Paths** to see how sessions moved between routes. Choose a period of up to 90 days. The chart follows sessions that entered during that period, and wider bands mean more sessions. Expand **Transition counts** below the chart for exact numbers.
+
+- Select 5, 10, 20 or all steps. **Other** groups less common routes at each step.
+- **Exit** means the SDK reported a session end within the period. A path can also stop at the date or step limit.
+- Filter by attributes such as `user.id` or `event.name`. All conditions must match the same session, but they can match different events in it.
+
+The chart needs uploaded `page_view` events with `session.id` and `http.route`. For example, call `track("page_view", { "http.route": "/orders/:id" })` when that route opens. [Custom events](/learn/rum-best-practices#logs-and-events-what-happened-in-order) are buffered by default. The aggregate `browser.page_view` counter alone cannot reconstruct a path.
+
 ## Sessions and Issues
 
-Every exception captured during a session is stamped with the session's id (with 1.x, during an always-on session). From the dashboard:
-
-- The **issue detail page** keeps showing the inline clip but renders a "View full session →" button when a session id is present.
-- The **session detail page** renders a table of every exception that fired during that session, each linked back to its issue.
-
-This stitching is independent of whether the exception was caught by your code or by the SDK's global handlers.
+If an exception carries a session ID, select **View full session** on the issue to open the corresponding session. From the session, select an exception to return to its issue. These links work for exceptions recorded by your code and by the SDK's global handlers.
 
 ## Cost and Storage
 
-Always-on session recording is more data than exception-only capture: every active tab uploads continuously, ~30 s segments, until the user leaves. Plan accordingly:
+For occasional investigations, leave `recordAllSessions` at its default of `false`. To record a sample, [create a rule](/learn/remote-config/setup#create-a-rule) with `replay.mode: stream` and set `replay.sessionSampleRate` to the share of sessions you want.
 
-- Default segment duration is 30 s in the browser. This is a 3× reduction in S3 reads compared to a 10 s cadence; tune via `sessionRecordingSegmentDuration` (ms) if your traffic profile differs. The Flutter, Android and iOS SDKs stream segments of up to 10 seconds.
-- With 1.x, logs and actions are drained from the rolling buffer at each segment rotation, so a single segment carries the activity it spans (no double-counting across segments). With 2.x they are not part of a segment: they are log records and spans.
-- Recordings older than the platform retention window are pruned automatically.
+Streaming replay uploads a series of files. Browser segments default to 30 seconds (`sessionRecordingSegmentDuration` in milliseconds). App segments last up to 10 seconds.
 
-For most apps, recording a sample of sessions (or only premium-tier users, etc.) is the right balance. With 2.x, leave `recordAllSessions` at its default of `false` and stream replay for a share of sessions or one cohort with a [Data Collection rule](/learn/remote-config/setup#create-a-rule) (`replay.mode: stream`, `replay.sessionSampleRate`). Without such a rule the SDK uploads exception clips only, with no per-segment uploads.
+If you self-host, check both telemetry retention and recording storage. Local recording files expire after 30 days by default (`SESSION_RECORDING_RETENTION_DAYS`). For S3, configure a lifecycle rule on the bucket.
 
 ## Next Steps
 

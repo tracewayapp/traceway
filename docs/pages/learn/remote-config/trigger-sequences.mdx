@@ -1,12 +1,12 @@
 ---
-description: "Configure a sequence of clicks, navigations or log messages that tells a browser when to upload a session recording."
+description: "Set up a recording trigger to capture the steps before and after a click, tap, navigation or log message in a browser or mobile app."
 ---
 
 # Record the journeys that matter
 
-A recording trigger is an ordered sequence of clicks, hovers, navigations and log messages. When a visitor's browser completes the sequence, it uploads the replay it was holding, keeps recording for a while, and tags the session with the trigger's name. You get a replay of the visits that followed that journey without recording every visit, and you can list those sessions later.
+A recording trigger asks the SDK to upload replay when a user completes a sequence of actions. For example, you can capture the moment someone opens a user profile and the app logs `User loaded`. The trigger's name appears on matching sessions.
 
-You build the sequence in a form. There is no query language to learn.
+This example uses a browser. For mobile selectors and navigation, see [Flutter](#in-a-flutter-app), [Android](#in-an-android-app), [iOS](#in-an-ios-app) or [React Native](#in-a-react-native-app).
 
 | | What you do | Where |
 |---|---|---|
@@ -16,7 +16,7 @@ You build the sequence in a form. There is no query language to learn.
 
 Then [check that it works](#check-that-it-works) and [find the sessions](#find-the-sessions-a-trigger-recorded) it recorded.
 
-**Before you start.** The app has to run the browser SDK 2.0 or later (`@tracewayapp/frontend`, or the React, Vue, Svelte or jQuery wrapper of the same version) or the Flutter, Android or iOS SDK 2.x, or the React Native SDK 2.1 or later. The 1.x SDKs never ask for rules, so [upgrade](/client/js-sdk/migration) first. Installing the SDK is covered in [Set up remote config](/learn/remote-config/setup). The form is shown for browser projects (React, Vue, Svelte, jQuery) and Flutter, Android, iOS and React Native projects. What differs in the apps is in [In a Flutter app](#in-a-flutter-app), [In an Android app](#in-an-android-app) and [In an iOS app](#in-an-ios-app).
+**Before you start.** You need project write access and an app running the browser, Flutter, Android or iOS SDK 2.x or React Native SDK 2.1 or later. See [Set up remote config](/learn/remote-config/setup) for installation.
 
 ## Step 1: Create a rule
 
@@ -28,15 +28,15 @@ A trigger lives inside a Data Collection rule. The rule decides which clients re
 
 <img src="/remote-config/trigger-rule-upload.png" alt="The rule editor on its second step, When to upload: An error happens is checked, the Add a moment buttons follow, and the Recording triggers card holds the trigger Open user journey with its first steps" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1200} height={2300} decoding="async" loading="lazy" />
 
-To add a trigger to a rule you already have, click the pencil on its row and then **When to upload** at the top of the editor. Creating and changing rules needs write access to the project.
+To add a trigger to an existing rule, select the pencil on its row and open **When to upload** at the top of the editor.
 
 ## Step 2: Describe the journey
 
 1. Click **Add recording trigger** and type a **Trigger name**, such as `Open user journey`. This is the name you will see on sessions.
-2. In **Step 1**, choose the **Event** and fill in the field next to it. For the example: **Click** with the CSS selector `#open-user`.
+2. In **Step 1**, choose **Click** as the **Event**. Enter the CSS selector `#open-user`.
 3. Click **Add step**, choose **Navigation** and type the route pattern `/users/{id}`.
 4. Click **Add step**, choose **Log** and type the log message `User loaded`. **Message matching** is **Exactly matches** unless you switch it to **Contains**.
-5. For every step after the first, set **Within seconds of previous step**: how long the visitor has to get from the step before to this one. It starts at 30.
+5. For each step after the first, set **Within seconds of previous step**. The default gives the visitor 30 seconds to reach the next step.
 
 | Event | What you type | Example |
 |---|---|---|
@@ -60,9 +60,11 @@ The four fields under the steps set what is uploaded when the last step happens.
 | **Cooldown (seconds)** | 60 | The shortest time between two recordings by this trigger in one session |
 | **Captures per session** | 3 | How often this trigger may record in one session |
 
-Together with the replay, the capture uploads the console lines, navigations, clicks and network requests of the same period.
+The capture can also include console lines, navigation, clicks and network requests from the same period, subject to the app's [collection limits](/learn/remote-config#how-a-signals-mode-is-decided).
 
-Click **Next**. On **Who**, keep **Every device**, or pick **Only some devices** and add conditions if only one release, environment or group of users should get the trigger; the conditions and the rollout percentage are described in [Create a rule](/learn/remote-config/setup#create-a-rule). Click **Next** again. On **Review**, type a **Name**, such as `Record the open-user journey`, and click **New Rule** (**Update Rule** on a rule that already existed). The rule's row shows who it applies to and how many triggers it holds.
+1. Click **Next**. On **Who**, keep **Every device** or choose **Only some devices** to [target a release, environment or group of users](/learn/remote-config/setup#create-a-rule).
+2. Click **Next** again. On **Review**, enter a **Name**, such as `Record the open-user journey`.
+3. Choose **New Rule** or, for an existing rule, **Update Rule**. The rule's row shows who receives it and how many triggers it contains.
 
 <img src="/remote-config/trigger-rule-row.png" alt="The rule 'Record the open-user journey' in the Data Collection list: it is enabled, applies to all clients and holds 2 triggers, with a Sessions button and reorder, edit and delete buttons" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1604} height={124} decoding="async" loading="lazy" />
 
@@ -71,7 +73,7 @@ A page that loads after you saved asks for its settings right away. A tab that w
 ## Check that it works
 
 1. Open your app in a new browser tab.
-2. Walk through the journey yourself. For the example: click the element with the id `open-user`, land on `/users/42`, and wait for the app to log `User loaded`.
+2. Click the element with the ID `open-user`, navigate to `/users/42` and wait for the app to log `User loaded`.
 3. In Traceway, open **Sessions**. Your session has the trigger's name in the **Recorded by** column.
 
 <img src="/remote-config/trigger-sessions-recorded-by.png" alt="The Sessions list. Three of five sessions have an 'Open user journey' tag in the Recorded by column, and one of them also has a 'Profile inspection' tag" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1828} height={1568} decoding="async" loading="lazy" />
@@ -80,7 +82,7 @@ Open the session. The **Recording triggers** card names every trigger that asked
 
 <img src="/remote-config/trigger-session-card.png" alt="The Recording triggers card of a session: 'Open user journey' with the steps click(#open-user), navigation(/users/{id}), log(User loaded), and 'Profile inspection' with hover(#profile-hint), log(User loaded)" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1884} height={316} decoding="async" loading="lazy" />
 
-A tag means the SDK asked for the recording. It does not prove that the replay arrived: an offline device, a failed upload, the session's [collection budget](/client/js-sdk/session-replay#collection-budget-and-gaps) and retention all still apply. The session shows whether it has a recording.
+A tag confirms the SDK requested replay. Check the session for the recording itself. An offline device, a failed upload, the [collection budget](/client/js-sdk/session-replay#collection-budget-and-gaps) or retention can leave a tagged session without a replay.
 
 A trigger cannot record what the app or the plan has switched off. If the app turns replay off (for example because the visitor did not consent) or the plan has no replay, the trigger still fires, but nothing is recorded and the session gets no tag.
 
@@ -194,12 +196,18 @@ A view selector uses the same syntax, read against the view hierarchy:
 
 SwiftUI draws its controls without views of their own, and its `.accessibilityIdentifier` cannot be read: the app names a SwiftUI control with `.tracewayIdentifier("pay")`, and a tap on it is recorded as `#pay`. Without one, a selector can name a SwiftUI screen's hosting view but not one SwiftUI button. Copy selectors from a session's **Actions** list, where each tap shows the one the SDK recorded, such as `UIButton#pay`. The full rules, with Swift examples, are in the iOS guide: [element selectors](/client/ios#naming-views) and [navigation](/client/ios#naming-screens).
 
+### In a React Native app
+
+Use **Tap**, **Navigation** or **Log**. For a tap, copy the selector from a session's **Actions** tab, for example `ReactViewGroup[key="pay"]`. The SDK compares it with the recorded selector, its suffix or one of its parts. It doesn't evaluate arbitrary CSS. A stable `testID` helps identify the control.
+
+Android and iOS can name the same view differently. If the selectors differ, use separate rules with an `os.name` condition. Navigation matches the path passed to `recordNavigation`. Hover events aren't available. Replay needs a build with the native module, so Expo users need a development build. See [React Native recording triggers](/client/react-native#recording-triggers).
+
 ## How a sequence is followed
 
-The SDK matches the steps on the device, in order, in one tab.
+The SDK matches events in order within one browser tab or app session.
 
 - **One event advances at most one step.** Events that match nothing are ignored. They do not complete the next step and they do not undo progress.
-- **The first step happening again does not start over.** When the visitor hovers the menu a second time, or an error storm goes on, the sequence already under way keeps going and a second one starts beside it.
+- **Repeating the first step keeps earlier progress.** For example, a second hover can start a new match while the original sequence is still waiting for its last step.
 - **Every later step has a time limit**, measured from the step before it. Progress older than that is dropped.
 - **The lookback is limited by the buffer.** A trigger can only upload replay the device was still holding when the last step happened.
 

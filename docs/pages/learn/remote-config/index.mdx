@@ -6,26 +6,28 @@ description: "Control which browser and mobile telemetry is sent, buffered or dr
 
 import { Callout } from "nextra/components";
 
-The Traceway SDK decides, on every device, what to send right away, what to keep on the device in case it is needed, and what to drop. Traceway tells it how, for each group of clients, while the app runs. From the dashboard you change what one release, one browser, one user or a tenth of your traffic sends, without shipping a build. Telemetry can wait on the device and leave only when something goes wrong, or when someone asks for it.
+Use **Data Collection** to change what an app sends without shipping a new build. For example, you can collect extra logs from one release, capture the steps before a failed checkout or stream a single user's replay while you investigate a problem.
 
-<Callout type="info">
-  Remote config needs an OpenTelemetry-based Traceway SDK, either the browser SDK `@tracewayapp/frontend` 2.0 or later (or the React, Vue, Svelte or jQuery wrapper of the same version), the [Flutter SDK](/client/flutter) 2.x, the [iOS SDK](/client/ios) 2.x, the [Android SDK](/client/android) 2.x or the [React Native SDK](/client/react-native) 2.1 or later, and a Traceway server with the **Data Collection** page. The page is in the sidebar of browser projects (React, Vue, Svelte and jQuery), Flutter, iOS, Android and React Native projects. Setup steps are on [Set up remote config](/learn/remote-config/setup); every field is in the [settings reference](/learn/remote-config/reference).
-</Callout>
+Open the browser or mobile project that receives the data. A full-stack app uses its browser project for these rules. A standalone SDK without a Traceway project token doesn't poll for settings.
 
-Remote configuration is available for browser projects (React, Svelte, Vue and jQuery), Flutter, iOS, Android and React Native projects. A Flutter app takes the settings with the Flutter SDK 2.x; the 1.x SDK never polls, and neither does a 2.x app that runs [standalone](/client/flutter#standalone-without-a-traceway-server), without a token. A Flutter project's rules offer the Flutter SDK's signals (`errors`, `messages`, `console`, `network`, `navigation`, `userActions`, `custom` and replay, as video or as a [wireframe](/client/flutter#wireframe) of the widget tree), and its click and hover steps match widgets; see [Recording triggers](/client/flutter#recording-triggers). An Android app takes the settings with the Android SDK 2.x (the 1.x SDK never polls, nor does a 2.x app without a token); its rules offer the same app signals, with replay as a [wireframe](/client/android#wireframe) of the app's views and Compose screens, and its click and hover steps match views and Compose nodes; see [Recording triggers](/client/android#recording-triggers). An iOS app takes the settings with the iOS SDK 2.x (the 1.x SDK never polls, nor does a 2.x app without a token); its rules offer the same app signals, with replay as a [wireframe](/client/ios#session-replay) of the view hierarchy, and its click steps match views (iOS has no hover); see [Recording triggers](/client/ios#recording-triggers). A React Native app takes the settings with the React Native SDK 2.1 or later (1.x and 2.0 never poll); its rules offer the same app signals, with replay as the [wireframe](/client/react-native#session-replay) the native Android and iOS recorders make of the app's views, and its click steps are compared with the selector recorded for a tap (React Native has no hover); see [Recording triggers](/client/react-native#recording-triggers). Its devices run Android or iOS, which a rule tells apart with `os.name`. Backend projects have no Data Collection page, and the server rejects their OpAMP polls and config requests. For a full-stack app, use its separate browser project.
+Use version 2.x of the browser SDK (`@tracewayapp/frontend` or its framework wrapper), Flutter, Android or iOS SDK. React Native requires 2.1 or later.
 
-Production defaults send session lifecycle metadata and the aggregated [performance metrics](/learn/client-metrics), and keep healthy breadcrumbs, web vital events and replay buffered locally. An accepted exception uploads up to 10 minutes of buffered breadcrumbs and a 30-second replay clip; no full-session replay is uploaded by default. On Flutter, Android and iOS the clip is also bounded by the replay ring (`maxBufferFrames`, 150 frames by default), so it can be shorter. Error clips have a 5-second cooldown and a limit of 20 per session.
+| Project | Replay and trigger targets |
+|---|---|
+| Browser | [Page replay](/client/js-sdk/session-replay). Match clicks and hovers with CSS selectors. |
+| [Flutter](/client/flutter#recording-triggers) | [Widget wireframes](/client/flutter#wireframe) or video. Match taps and hovers on widgets. |
+| [Android](/client/android#recording-triggers) | [Wireframes](/client/android#wireframe) of views and Compose nodes. Match taps and hovers. |
+| [iOS](/client/ios#recording-triggers) | [Wireframes](/client/ios#session-replay) of the view hierarchy. Match taps. |
+| [React Native](/client/react-native#recording-triggers) | [Native wireframes](/client/react-native#session-replay). Match recorded tap selectors. Use `os.name` to target Android or iOS. |
 
-Errors are not sampled by default. Duplicate exceptions (same type, message and stack) within 1 second are suppressed, and each running client accepts at most 60 errors in a rolling minute. The next accepted error carries the aggregate `traceway.error.suppressed_count`. In the browser SDK, `errorLimits: { maxPerMinute: 60, duplicateWindowMs: 1000 }` in `init()` tunes these limits; they reset when the SDK is recreated. The Flutter, Android and iOS SDKs use the same two limits with fixed values, and treat an error as a duplicate when its type and message equal those of the error before it.
-
-For an optional stable sample of healthy-session breadcrumbs and request spans, use `baselineSampleRate: 0.01` (1%). The default is 0. Selection uses the session ID and persists across page reloads within that session. It does not enable replay or override explicitly disabled signals, signal filters, or exporter limits. Performance metrics are uploaded independently of it, so performance diagnosis is not restricted to sessions with errors.
+Follow [Set up remote config](/learn/remote-config/setup) to create a rule. The [settings reference](/learn/remote-config/reference) lists every field.
 
 ## What you can do with it
 
-- **Change what a cohort sends.** A rule targets clients by what they report: release (`service.version`), environment, browser, OS, `user.id`, any attribute your app sets, plus a percentage rollout. It switches each signal between **stream**, **buffer** and **off**, and sets sample rates.
-- **Upload what led up to a problem.** Triggers run on the device and watch every record: "three failed requests within a minute", "`payment failed` was logged", "the app called `track('checkout_failed')`". When one fires, the device uploads what it was holding, with a replay clip.
-- **Capture one user or one device.** Click **Capture** on a session or an issue. The next time that browser checks in, it uploads its recent history and streams everything for up to 24 hours.
-- **Turn a broken client off.** A rule with the kill switch stops a release or a browser version from sending anything.
+- **Rules** choose what to send, buffer or drop for clients that match a release, environment, device, user or custom attribute. A percentage rollout limits how many receive the change.
+- **Triggers** watch for events on the device, such as three failed requests in a minute. A match can upload the events leading up to the failure and a replay clip.
+- **Captures** request recent history and live data for up to 24 hours. Select **Capture** on a session or issue to target a user or device.
+- **The kill switch** stops matching clients from sending telemetry. They keep polling for settings so you can turn collection back on.
 
 ## The pieces
 
@@ -48,9 +50,9 @@ Inside the SDK:
 - **rrweb** records session replay. It is only loaded when replay is not off.
 - **The OpAMP client** polls Traceway for the settings document and remembers the last one in `localStorage`, so the next page starts with it.
 
-The Flutter, Android and iOS SDKs have the same pieces, with their own instrumentation in place of the OpenTelemetry Browser SIG's and a wireframe or video recorder in place of rrweb. The React Native SDK runs the browser SDK's router, trigger engine and OpAMP client in JavaScript, with the native Android and iOS wireframe recorders in place of rrweb. The Flutter, Android and iOS SDKs keep the ring buffer, the last settings document, trigger progress and running captures in their state on disk (unless `persistToDisk` is `false`), so the next start of the app picks them up.
+Flutter, Android and iOS use platform-specific instrumentation and recorders. Unless `persistToDisk` is `false`, they save buffered events, settings, trigger progress and active captures across restarts. React Native runs the router, triggers and OpAMP client in JavaScript and uses native Android and iOS recorders.
 
-The OpAMP endpoint evaluates rules from each poll's complete client description, so any backend instance can answer any browser. Rules, captures, and their first delivery/application/data-receipt timestamps live in the shared main database. Compiled rules are cached per project; polls and data matching an active capture also record its progress, in the background and once per stage. A cache miss or the two-minute cache expiry reloads the configuration.
+Each poll carries the client description, so any Traceway instance can evaluate the rules. Traceway stores the rules, captures and capture progress in the main database. The dashboard shows when a capture was first delivered, applied and received data.
 
 ## Three modes
 
@@ -74,7 +76,9 @@ Every signal is in exactly one mode at any moment:
 | `routeTiming` | How long single-page-app route changes take to render |
 | `custom` | `track()` and `recordAction()` events |
 
-On Flutter, Android and iOS, `errors` are uncaught exceptions and crashes, and on Android and iOS also native crashes, ANRs, app hangs and watchdog terminations (issue types `NativeCrash`, `ApplicationNotResponding`, `AppHang` and `WatchdogTermination`, see [Issues](/learn/issues#issues-from-apps)). `network` is the HTTP client spans, `navigation` screen changes and `userActions` taps. `console` is the app's log lines: `Traceway.log` everywhere, `print` and `package:logging` in Flutter, `System.out` and `System.err` on Android and, with the Gradle plugin, `android.util.Log` (logcat), and on iOS 15 and later the unified log (`NSLog`, `os_log`, `Logger`), plus `print` with the `captureStdout` option. The `log.source` attribute of each line says which ([Logs](/learn/logs#logs-from-browsers-and-apps)). `webVitals`, `resourceTiming`, `longTasks` and `routeTiming` have no source there; the apps' performance numbers are the `app.*` [client metrics](/learn/client-metrics).
+In mobile apps, `network` covers HTTP client spans, `navigation` covers screen changes and `userActions` covers taps. The `errors` signal includes uncaught exceptions and, on native Android and iOS, [OS-reported crashes and hangs](/learn/issues#issues-from-apps).
+
+For `console`, see [log sources by platform](/learn/logs#logs-from-browsers-and-apps). Mobile performance comes from [`app.*` metrics](/learn/client-metrics). The `webVitals`, `resourceTiming`, `longTasks` and `routeTiming` signals apply to browsers.
 
 Replay has the same three modes, plus a per-session sample rate. Session start and end events additionally respect `sessions.enabled`. Except when the kill switch is on, bookkeeping events of the SDK itself (`traceway.config.applied`, `traceway.trigger.fired`, `traceway.capture.started`, session events) always stream, so you can see in [Logs](/learn/logs) what the control plane did on each device.
 
@@ -82,13 +86,21 @@ Replay has the same three modes, plus a per-session sample rate. Session start a
 
 <img src="/remote-config/remote-config-precedence.png" alt="Five layers decide a signal's mode: SDK defaults, then the rules that match the client in order, then the ceilings from init() options and the plan's limits, then timed overrides from triggers and captures, then the kill switch. The result is stream, buffer or off for each signal." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={1464} height={1584} decoding="async" loading="lazy" />
 
-1. **SDK defaults.** With no rules, errors and messages stream; console, network, navigation, clicks, custom events, web vital events and replay are buffered; resource timing, long tasks and route timing are off. A built-in trigger, `default-exception`, uploads up to 10 minutes of buffered breadcrumbs and a 30-second replay clip. The numbers behind web vitals and the other performance signals are uploaded as [aggregated metrics](/learn/client-metrics) whatever the mode of their signal. Replay has a 5-second cooldown and a limit of 20 clips per session; breadcrumb flushing continues during those replay limits, within the diagnostic budget. `recordAllSessions: true` in `init()` streams breadcrumbs and replay instead.
-2. **Rules.** Every enabled rule whose conditions match the client contributes the fields it sets, in the order of the rules list; a later rule wins. A rule only lists what it changes, and the server sends the browser the merged result, never the defaults. A client that no rule matches gets an empty document and runs on the defaults.
-3. **Ceilings.** The `capture*`, `sessionRecording`, `replayImages` and `sessions` options of `init()` are the most the page allows. If the app sets `sessionRecording: false`, nothing on the server can turn replay on. In the Flutter, Android and iOS SDKs the same holds for `screenCapture`, `replayImages`, the `capture*` options and `sessions` of `TracewayOptions`. `screenCapture` is on by default, but SDK 2.1.0 and earlier default it to `false`: an app on those versions that leaves it out records no replay under any rule, and the rule still saves and previews as if it applied. The organization's plan adds its own limits: what the plan does not include (replay, exceptions or other data) is switched off at the source, so browsers stop sending data that would be dropped on arrival.
-4. **Timed overrides.** A trigger's `stream` action streams the signals that are buffered for a while. A capture goes further and also brings back signals that a rule switched off. Both stay within the ceilings and the plan's limits.
-5. **Kill switch.** A rule whose settings contain `enabled: false` turns everything off for the clients it matches, captures included.
+1. **Start with the SDK defaults.** Errors and messages stream. Breadcrumbs and replay stay on the device. Browser resource timing, long tasks and route timing start off. Setting `recordAllSessions: true` streams breadcrumbs and replay.
+2. **Apply matching rules in order.** A rule changes only the fields it sets. If two rules set the same field, the later rule wins.
+3. **Respect the app and plan limits.** For example, a remote rule can't turn on replay if the app disabled it with `sessionRecording: false` or `screenCapture: false`.
+4. **Apply temporary changes.** A trigger's `stream` action can send buffered signals. A capture can also restore signals that a rule turned off, within app and plan limits.
+5. **Check the kill switch.** If the merged settings have `enabled: false`, collection stops, including captures.
 
-The mode is looked up again for every record, so a change takes effect on the next record after the settings arrive.
+The SDK uses the new settings for the next record after it receives them.
+
+### What gets uploaded by default
+
+Session metadata and [aggregate performance metrics](/learn/client-metrics) are sent independently of full replay. The built-in `default-exception` trigger uploads up to 10 minutes of buffered breadcrumbs and a replay clip of up to 30 seconds. On mobile, the available frames can shorten the clip. The SDK allows one error clip every five seconds and up to 20 per session. Breadcrumb uploads can continue within the diagnostic budget.
+
+Errors are unsampled by default, with limits for duplicates and bursts. The browser SDK suppresses matching exceptions within one second and allows 60 errors per rolling minute. The next accepted error reports `traceway.error.suppressed_count`. Tune the limits with `errorLimits: { maxPerMinute: 60, duplicateWindowMs: 1000 }` in `init()`. Flutter, Android and iOS use fixed limits and compare the type and message of consecutive errors.
+
+To collect breadcrumbs and request spans from 1% of healthy sessions, set `baselineSampleRate: 0.01`. The default is `0`. Selection stays stable for the session, including page reloads. It leaves replay, disabled signals, filters and export limits unchanged.
 
 ## Triggers
 
@@ -108,7 +120,7 @@ A trigger keeps its progress per session and can be limited with a sample rate, 
 
 <img src="/remote-config/remote-config-capture.png" alt="A log line matches a trigger, or someone starts a capture in the dashboard and the browser picks it up on its next poll. The capture uploads the lookback from the ring buffer with a replay clip, sends the line that started it, and streams everything until it ends, including signals a rule switched off. Traceway receives the trigger and capture events and the data under the same session id." style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2224} height={1444} decoding="async" loading="lazy" />
 
-A capture makes one device upload what it was holding and stream everything for a while. It starts in one of two ways:
+A capture asks matching devices to upload recent buffered data and stream selected signals for a limited time. There are two ways to start one.
 
 - **From the dashboard**: a capture targets a device (`service.instance.id`, stable per browser profile or app install), a user (`user.id`), a session, or any attribute, for 1 minute to 24 hours. It travels in the settings document of the clients it matches. A client under a capture polls every 60 seconds.
 - **From a trigger** with the `capture` action, for example when a log line repeats. The capture is stored in `localStorage` (on mobile, in the SDK's state on disk), so the pages that follow, or the next start of the app, keep streaming until it ends; while it runs, the same trigger only extends it.
@@ -116,7 +128,7 @@ A capture makes one device upload what it was holding and stream everything for 
 For dashboard captures, each tab uploads its lookback once per capture across pages. Trigger captures persist on the device until expiry. While a capture runs, its `"*"` means every signal the SDK collects by default, including those a rule switched off for this cohort. Resource timing, long tasks and route timing, which are off by default, have to be named. When a trigger starts the capture, the record that fired it is uploaded too, so the log line that started a capture is part of it.
 
 <Callout type="info">
-  A dashboard capture reaches a browser on its next poll (5 minutes by default) or when a tab becomes visible after its polling interval has elapsed. The Android and iOS SDKs also poll each time the app returns to the foreground, and the Flutter SDK when it returns after its polling interval has elapsed. There is no push channel: keeping a socket open per browser tab would cost more than it saves.
+  Clients pick up dashboard captures when they poll. Browsers poll every five minutes by default and check again when a tab becomes visible after that interval. Android and iOS also poll on return to the foreground. Flutter does so if the interval has elapsed.
 </Callout>
 
 ## How settings reach the browser
@@ -147,8 +159,8 @@ Sessions recorded by older SDKs (1.x browser, mobile) still carry their logs and
 - **The app sets the outer limits.** Nothing remote can turn on what `init()` turned off.
 - **The plan narrows them.** What the plan does not include is off, and stays off under triggers and captures.
 - **Replay masks inputs by default.** `maskAllInputs` is on unless a rule turns it off.
-- **The SDK never takes the app down.** A failure inside the SDK, in a public function, a hook it installed, an exporter or the replay recorder, is contained and the app's own call goes on as it would without the SDK. A settings document the SDK cannot read is reported as failed, and the last good one stays.
+- **Invalid settings are rejected.** If the SDK can't read a new document, it keeps the last settings it could apply.
 - **No code runs from the server.** The settings document is data: modes, numbers and matchers checked by a fixed set of operators. Each rule’s settings are capped at 16 KiB; the merged response can be larger. Poll request bodies are capped at 64 KiB.
 - **The server learns what sessions already carry.** A poll reports the app's resource attributes, the session id and the global attributes the app set, the same data already attached to sessions and issues.
 
-Next: [Set up remote config](/learn/remote-config/setup) walks through the SDK and the dashboard, and the [settings reference](/learn/remote-config/reference) lists every field.
+[Set up remote config](/learn/remote-config/setup) or look up a field in the [settings reference](/learn/remote-config/reference).

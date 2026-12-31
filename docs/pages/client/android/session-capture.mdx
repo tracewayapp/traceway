@@ -53,13 +53,13 @@ Traceway.init(
 
 <ReplayBuffer />
 
-A frame is taken only when the screen changed, so 150 frames at 5 a second cover at least 30 seconds: an error clip holds the whole 30 seconds. Streamed segments last up to 10 seconds.
+The default buffer holds 150 frames. At 5 frames per second, that covers at least 30 seconds of replay. Streamed segments last up to 10 seconds.
 
-**How often a frame is taken.**
+**How often the SDK records a frame**
 
 <CapturePacing />
 
-On Android, a screen that a touch moved and that comes to rest (a fling that stopped) is captured at once, even while the rate is lowered, so the replay shows where the scroll settled. A screen that redraws on its own, such as a ticking chart, keeps the lowered rate. While the app is in the background, the replay shows a blank "App in the background" screen.
+When a scroll stops after a touch, Android prioritizes a frame to show where it settled. A chart that redraws on its own keeps the slower rate. When the app is in the background, the replay shows a blank “App in the background” screen.
 
 ## Step 2: Hide private content
 
@@ -116,7 +116,7 @@ A masked view's text and label are left out of tap records too, and a mask tag n
 
 <ImagePolicy />
 
-The ceiling in the app:
+To restrict image copies to unmetered connections, set the limit in the app.
 
 ```kotlin
 TracewayOptions(
@@ -126,13 +126,13 @@ TracewayOptions(
 )
 ```
 
-**What Wi‑Fi only means on Android.** A network is unmetered when `ConnectivityManager.isActiveNetworkMetered()` is false: Wi‑Fi and Ethernet, usually. On Android 7 and later the SDK follows the default network as it changes. The `ACCESS_NETWORK_STATE` permission this needs comes with the library's manifest.
+**Wi-Fi only on Android.** The SDK checks `ConnectivityManager.isActiveNetworkMetered()`. Wi-Fi and Ethernet are usually unmetered. On Android 7 and later, the SDK follows changes to the default network. The library's manifest includes the required `ACCESS_NETWORK_STATE` permission.
 
-The size limits, the same on Android, iOS and Flutter:
+**Image size and storage limits**
 
 <ImageLimits />
 
-What is recorded on Android:
+**Which Android images appear in replay**
 
 - The bitmap an `ImageView` shows through a `BitmapDrawable` (the top bitmap of a layer drawable, as a Glide crossfade shows it), and bitmap backgrounds.
 - Vector drawables, shapes and small icons keep their usual look whatever the policy; animated images are not recorded frame by frame.

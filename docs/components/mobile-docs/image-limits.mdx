@@ -1,11 +1,11 @@
-- A picture is made from the pixels the app shows in that place, never from a screenshot of the window. It is copied at its displayed size (one pixel per dp on Android, per point on iOS, per logical pixel in Flutter), at most 384 pixels on its longest side, and encoded as JPEG at quality 0.45.
-- A picture with see-through pixels is never a JPEG, which would replay it as a black or white box. It is a PNG, at most 192 pixels on its longest side.
-- A picture larger than 48 KiB is tried once more at half the size, then left out.
-- The same image at the same size is one picture, however many places show it. A recorder keeps at most 128 pictures; past that, the one shown longest ago makes room, and it is recorded again when it comes back.
-- A clip or a streamed segment carries at most 128 KiB of pictures, counting every copy in its snapshot and its changes. The SDKs handle a segment that would carry more in different ways:
-  - **iOS** ends the streamed segment at that frame and starts the next one there, with its own allowance, so the pictures keep showing while a grid of pictures scrolls. This sends more. A clip that still carries more, a single screen with more pictures than that, shows placeholders.
-  - **Android and Flutter** keep the segment and show placeholders for all of its pictures, with its layout, text and taps intact. The next segment starts with a fresh allowance.
-- A session uploads at most 4 MiB of pictures; past that, new images are placeholders. A picture is counted once per session, when a segment that carries it is first uploaded, so a session that only buffers spends nothing. This is not a cap on the upload: every segment starts with the whole screen, so a picture is sent again with each clip or segment that shows it, within the 128 KiB a segment carries and the session's 50 MiB of replay.
-- Pictures are encoded off the main thread, so the first frame that shows an image has its placeholder and a later frame the picture.
-- An image inside a mask is never captured: nothing of it is read or encoded.
-- Each session reports the policy it started with (`traceway.replay.images`) and the picture bytes it encoded (`traceway.replay.image_bytes`).
+The SDK copies each image at its displayed size, using one pixel per Android dp, iOS point or Flutter logical pixel. It skips masked images. Encoding runs in the background, so a placeholder or URL can appear before the image.
+
+| Limit | How the recorder applies it |
+| --- | --- |
+| 384 px on the longest side | The SDK scales down the image and encodes a JPEG at quality 0.45. Transparent images use PNG with a 192 px limit. |
+| 48 KiB per image | The SDK tries once more at half size, then omits the copy. |
+| 128 cached images | The recorder evicts the least recently used image. It can copy it again later. |
+| 128 KiB per segment or clip | Each copy counts, including repeats. Android and Flutter keep the segment with placeholders. iOS starts a new streamed segment at the frame that would exceed the limit. A single oversized frame or clip falls back to placeholders. |
+| 4 MiB per session | Each distinct image at a given size counts once, on upload. New images beyond the limit use placeholders or URLs. |
+
+The same image can appear in several uploads, so total traffic can exceed 4 MiB. The session's separate 50 MiB replay limit still applies. Session events include the image policy (`traceway.replay.images`) and image bytes (`traceway.replay.image_bytes`).

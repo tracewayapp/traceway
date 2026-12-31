@@ -57,29 +57,36 @@ A rule stores a **partial** document: only what it changes. The server merges th
 
 | Field | Values | Meaning |
 |---|---|---|
-| `mode` | `off`, `buffer`, `stream` | Buffered segments upload with a trigger's flush or a capture; streamed ones as they complete |
-| `sessionSampleRate` | 0 to 1 | Share of sessions that may stream replay, decided per session id, so a session is all or nothing |
-| `maskAllInputs` | boolean | Mask every input field in the recording (default `true`) |
-| `captureMode` | `video`, `wireframe` | Flutter SDK only, see below; browser SDKs ignore it, and the iOS, Android and React Native SDKs always record a wireframe |
-| `images` | `off`, `wifi`, `always` | What a replay shows of pictures (default `wifi`); every SDK, see below |
+| `mode` | `off`, `buffer`, `stream` | Disable replay, keep it on the device until a trigger or capture requests it, or upload each segment as it finishes |
+| `sessionSampleRate` | 0 to 1 | Fraction of sessions eligible to stream replay. The SDK makes one decision per session ID. |
+| `maskAllInputs` | boolean | Mask input fields in replay (default `true`) |
+| `captureMode` | `video`, `wireframe` | Choose the Flutter recording format |
+| `images` | `off`, `wifi`, `always` | Control images in browser and wireframe replay (default `wifi`) |
 
-`captureMode` picks how a Flutter app records replay, overriding its `TracewayOptions.screenCaptureMode` (default `wireframe`): `wireframe` is the widget tree recorded as rrweb HTML and mutations, `video` MP4 clips from the device's hardware encoder. Leaving it unset keeps the app's choice. Video needs the `traceway_video` add-on package and a hardware encoder (Android, iOS, macOS); without them the SDK records a wireframe whatever the setting says. A change applies at once unless the current session already uploaded replay in the other mode; then it applies from the next session, so one session's replay is all video or all wireframe. On an app's first launch the session starts in the app's mode, because the rule only arrives with the first poll; see [Wireframe](/client/flutter#wireframe).
+**Flutter recording format**
 
-`images` sets what a replay shows of the pictures on screen. The SDK default is `wifi`. In every SDK the app's `replayImages` option (`off`, `wifi` or `always`, default `always`) is a ceiling: the SDK applies the lower of the two, in the order `off` < `wifi` < `always`. A rule merges `images` like `maskAllInputs`, and a plan without replay switches replay off and images with it.
+Leave `captureMode` unset to use the app's `TracewayOptions.screenCaptureMode` (default `wireframe`). On first launch the SDK uses the app's setting until the first poll. A change takes effect immediately unless the session has already uploaded replay in the other format. In that case the SDK waits for the next session.
 
-| Value | Browser | Android and iOS | Flutter |
-|---|---|---|---|
-| `off` | Every `img`, `picture`, SVG `image` and `<input type="image">` is an empty box of its size, without its URL | Image views are placeholders | Images are placeholders, without a URL |
-| `wifi` | Pictures load from their URLs when the replay plays; no pixels are uploaded. The browser has no network type to check | Pictures only on an unmetered connection, decided when the frame is captured. Android checks that the active network is not metered; iOS treats cellular, a personal hotspot and Low Data Mode as metered. Otherwise placeholders | Pictures on an unmetered connection (the app's `isUnmeteredNetwork` callback, else a guess from the network interfaces). On a metered or unknown one, network images are referenced by URL and others are placeholders |
-| `always` | URL references plus a small copy of each picture the page may read (its own origin, or another one that serves it with CORS). A segment that would carry more than 128 KiB of copies keeps the URL references only, as `wifi` records it | Pictures on any connection | Pictures on any connection |
+- [Wireframe](/client/flutter#wireframe) records the widget tree as HTML and rrweb changes.
+- Video records MP4 clips. It requires the `traceway_video` add-on and a hardware encoder on Android, iOS or macOS. Without both, the SDK records a wireframe.
 
-A replay segment or clip carries at most 128 KiB of pictures, counting every copy. The browser copies pictures into full snapshots only, and a segment that would pass the limit keeps the URL references only. On iOS, a streamed segment that would pass it ends at that frame and the next one starts with its own allowance; on Android and Flutter, the segment shows placeholders for its pictures and the next one starts with a fresh allowance.
+**Replay images**
 
-A picture is made from the image's own pixels, never a screenshot of the window or the page: at its displayed size (one pixel per CSS pixel, dp or point), at most 384 px on its longest side, as JPEG at quality 0.45. A picture with transparency is never JPEG, which would replay it as a black or white box: it is PNG, at most 192 px on its longest side. One larger than 48 KiB is tried once at half the size and otherwise left out: the browser keeps its URL, Flutter its URL or the placeholder, Android and iOS the placeholder. The same picture at the same size is stored once; at most 128 are kept per recorder (the one shown longest ago makes room), and a session's recording carries at most 4 MiB of pictures; past that the replay shows URLs or placeholders. The first frame that shows an image has its placeholder or URL, a later frame the picture.
+The app's `replayImages` option (default `always`) limits what a rule can allow. The SDK applies the more restrictive value. For example, `replayImages: off` prevents a rule from turning on image copies. A plan that disables replay also disables replay images.
 
-What stays a placeholder: anything under a privacy mask (`traceway-mask` and `traceway-blank` in the browser, blur and blank masks in the apps), Jetpack Compose images (Compose exposes no pixels), Flutter `DecorationImage`s such as `CircleAvatar.backgroundImage` (their URL or a placeholder), and in the browser the pictures of other origins that the page may not read (their URL) and pictures a stylesheet sets. Flutter's video replay is not affected. A change of `images` in the browser restarts the recorder and discards the replay buffered so far. In the apps a stricter value (`always` to `wifi` or `off`, `wifi` to `off`) drops the frames held and the clips not uploaded yet; a looser value drops nothing.
+| Policy | What appears in replay |
+| --- | --- |
+| `off` | Empty boxes or placeholders for images |
+| `wifi` | Browsers keep image URLs on every network. Mobile wireframes can include copies on unmetered connections. |
+| `always` | Small copies on any network, subject to access and size limits |
 
-Each session event reports the policy the session started with as `traceway.replay.images` and the bytes of pictures added so far as `traceway.replay.image_bytes`.
+- **Browser.** Copies go into full snapshots. Images the page cannot read, including cross-origin images without CORS permission, keep their URLs. A policy change restarts the recorder and discards buffered replay. See [browser image handling](/client/js-sdk/session-replay#replay-images).
+- **Android, iOS and React Native.** On metered connections, `wifi` leaves placeholders. Android checks the active network's metering status. iOS treats cellular, personal hotspots and Low Data Mode as metered. See [Android](/client/android/session-capture#step-3-choose-whether-replays-show-images), [iOS](/client/ios/session-capture#step-3-choose-whether-replays-show-images) or [React Native](/client/react-native#images).
+- **Flutter.** On a metered or unknown connection, `wifi` keeps URLs for network images and uses placeholders for other images. The SDK uses `isUnmeteredNetwork` if provided, then falls back to network interfaces. [Flutter video](/client/flutter/session-capture#step-3-choose-whether-replays-show-images) records the screen regardless of this policy. Mask sensitive content in the app.
+
+Each clip or segment allows up to 128 KiB of image copies. If it would exceed the limit, the browser keeps URLs, Android and Flutter use placeholders, and iOS can start a new streamed segment. Mobile recorders count each distinct image at a given size once toward the 4 MiB session budget. The same picture can appear in several uploads.
+
+A stricter policy in the native mobile SDKs discards buffered frames and clips waiting to upload. Session events report the image policy in `traceway.replay.images` and image bytes in `traceway.replay.image_bytes`.
 
 ### Buffer
 
@@ -215,9 +222,11 @@ A `capture` action uploads its lookback, sends the record that fired it, and str
 | `browser.long_task` | `browser.long_task.duration` (ms), `browser.long_task.type` (`long-animation-frame` or `longtask`), `url.full`; from long animation frames also `browser.long_task.blocking_duration` and the longest script of the frame: `browser.long_task.script.url`, `.script.function`, `.script.invoker`, `.script.duration`; from long tasks `browser.long_task.container.type` and `.container.src` |
 | `browser.route_timing` | `browser.route_timing.duration` (ms), `url.full`, `browser.route_timing.from`, `browser.route_timing.type` (`push`, `replace`, `traverse`), `browser.route_timing.outcome` (`settled`, `timeout` after 30 s, `interrupted` by the next route change), `browser.route_timing.requests` |
 
-Long tasks need a Chromium browser; at most 30 are recorded per minute. Each block is reported once: as a long animation frame when the browser provides one, otherwise as a long task about a second later (Chromium gives no frame entry for a block that contains a route change). A route change is a History API change of the path or query (a hash change is not one). Its duration runs until the page goes quiet: no DOM change, no finished resource and no traced request in flight for half a second, ending at the last of those. A load that is still running and has not touched the DOM yet, such as a lazy chunk, is invisible to it.
+**Long tasks.** On Chromium, the SDK records up to 30 per minute. It uses a long animation frame when available. Otherwise it reports a long task about a second later. This avoids counting the same block twice.
 
-Three ways to turn one on:
+**Route timing.** A History API change to the path or query starts the timer. A hash change alone does not. After half a second with no DOM changes, resource completions or traced requests in flight, the SDK measures up to the last activity. It can miss a load still in progress that hasn't touched the DOM, such as a lazy chunk.
+
+You can enable either signal in three ways.
 
 ```json
 { "signals": { "longTasks": { "mode": "stream" } } }

@@ -92,21 +92,27 @@ The values of form inputs are masked by default (`replay.maskAllInputs: true`). 
 
 ## Replay images
 
-`replay.images` (set it in `collection.replay` or with a rule's **Replay images** select) decides what the replay shows of pictures outside a mask:
+Set `collection.replay.images` in the app or choose **Replay images** in a Data Collection rule. A rule overrides the local collection setting. The `replayImages` option passed to `init()` sets the most permissive policy the rule can use (default `"always"`).
 
-| Value              | What the replay shows                                                                                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"off"`            | Every `img`, `picture`, SVG `image` and `<input type="image">` as an empty box of its size, without its URL                                                                                        |
-| `"wifi"` (default) | The pictures, loaded from their URLs when the replay plays; no pixels are uploaded                                                                                                                 |
-| `"always"`         | The same, plus a small copy of each picture the page may read (its own origin, or another one that serves it with CORS) in the recording, so the replay shows it even when the URL no longer works. A picture from another origin is requested a second time, with CORS, to be copied |
+| Policy | What the browser records |
+| --- | --- |
+| `"off"` | An empty box in place of each `img`, `picture`, SVG `image` and `<input type="image">` |
+| `"wifi"` (default) | Image URLs only, on any connection. The replay player loads the images from those URLs. |
+| `"always"` | URLs plus small copies of loaded `<img>` elements when the browser can read them |
 
-The recorder removes the `data:` images a page supplies itself from source attributes, source sets and stylesheets under every policy: they are pixels no policy allowed. An `<img>` whose `data:` source was removed keeps its box size, so the layout does not shift. Small vector icons are the exception: a `data:image/svg+xml` value of at most 4,096 characters (a checkbox tick, a close button, a select arrow) is kept under every policy.
+**For sensitive content, use a [privacy mask](#privacy).** The image policy leaves `video` and `canvas` elements alone. External background URLs remain in CSS. The recorder strips page-supplied `data:` images from sources, source sets and stylesheets under every policy, except for `data:image/svg+xml` icons up to 4,096 characters long.
 
-With `"always"` a loaded `<img>` is drawn at its displayed size: a picture with transparency as PNG at most 192 px on the longest side (never JPEG, which would replay its transparent pixels as black), any other as JPEG at quality 0.45 at most 384 px. One larger than 48 KiB is tried once at half the size and otherwise left as a URL. Copies go into full snapshots only: the one that starts each replay segment (every 30 s by default), and the one taken when a session opens again or a hidden page comes back. A picture the page adds or changes later keeps its URL until the next snapshot. The SDK keeps up to 128 pictures for the next snapshots (the one used longest ago makes room), adds at most 4 MiB of them to a session's recording, and spends at most 16 ms on them per snapshot; what is left is added at the next snapshot. Where the browser allows it (a Worker with `OffscreenCanvas` and `createImageBitmap`), the scaling and encoding run in a Worker of the SDK's own, which also gzips the replay segments; a page whose Content-Security-Policy does not allow `blob:` workers does that work on the main thread. rrweb itself records on the main thread. Pictures of other origins that the browser does not let the page read stay URL references: the SDK never changes the page's own `<img>` elements.
+**Why an image may still use its URL with `"always"`**
 
-The browser has no network type check: `"wifi"` behaves like the mobile SDKs on a metered network. The `replayImages` option of `init()` is the ceiling (`"always"` by default): a rule's value replaces the one in `collection`, and the lower of it and `replayImages` applies. `"off"` leaves `video` and `canvas` elements alone; mask those. A change of `replay.images` restarts rrweb and discards the buffered replay recorded with the old value. Session events carry `traceway.replay.images` and `traceway.replay.image_bytes`.
+- **Timing.** The recorder adds copies to full snapshots. It takes one at the start of each segment (every 30 seconds by default) and when recording resumes. An image added later keeps its URL until the next snapshot.
+- **Access.** If the page cannot read an image from another origin, the SDK can request a separate copy with CORS. If the server refuses, the replay keeps the URL. The SDK leaves the page's own `<img>` unchanged.
+- **Image size.** The SDK copies at the displayed size, up to 384 px on the longest side for JPEG (quality 0.45) or 192 px for a transparent PNG. If a copy exceeds 48 KiB, it tries once at half size.
+- **Segment size.** A segment can include 128 KiB of copies, counting repeated images. If it would exceed the limit, the segment keeps only the URLs. An earlier clip already queued for upload keeps its copies. The next segment gets a fresh allowance.
+- **Session size.** The SDK allows up to 4 MiB of image copies per session. It caches up to 128 images and budgets 16 ms per recorder event. Images that need more processing can wait until the next snapshot.
 
-A replay segment allows up to 128 KiB of embedded copies, counting each occurrence of a base64 image URL in its snapshot. On overflow, the segment loses the SDK's copies only: its pictures stay URL references (`src`, `srcset`, `poster`, SVG `href`), so it replays exactly as `"wifi"` records it, and `"always"` never shows fewer pictures than `"wifi"`. External background URLs stay in the page’s CSS. A partial clip already queued for an earlier exception keeps the pictures it held at the time. The next segment gets a fresh allowance.
+When the browser supports `OffscreenCanvas` and `createImageBitmap` in a Web Worker, the SDK can scale and encode images there. A Content Security Policy that blocks `blob:` workers moves the work to the main thread, where rrweb also records changes.
+
+Changing `replay.images` restarts the recorder and discards buffered replay. Session events report the effective policy in `traceway.replay.images` and the number of bytes of image copies in `traceway.replay.image_bytes`.
 
 ## Breadcrumbs
 

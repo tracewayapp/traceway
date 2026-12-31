@@ -53,13 +53,13 @@ Traceway.initialize(
 
 <ReplayBuffer />
 
-A frame is kept only when the screen changed, so 150 frames at 5 a second cover at least 30 seconds: an error clip holds the whole 30 seconds. Streamed segments last up to 10 seconds.
+The default buffer holds 150 frames. At 5 frames per second, that covers at least 30 seconds of replay. Streamed segments last up to 10 seconds.
 
-**How often a frame is taken.**
+**How often the SDK records a frame**
 
 <CapturePacing />
 
-On iOS, a screen appearing, a pause in typing (300 ms) and a scroll coming to rest get a capture at once, whatever the pace, so the replay shows the new screen, the typed text and where the scroll stopped. While the app is in the background, the replay shows a blank "App in the background" screen.
+When a new screen appears, scrolling stops or typing pauses for 300 ms, iOS prioritizes a capture. The 200 ms minimum interval and the UI budget still apply. When the app is in the background, the replay shows a blank “App in the background” screen.
 
 ## Step 2: Hide private content
 
@@ -105,7 +105,7 @@ SwiftUI text shows as neutral bars unless an assistive technology such as VoiceO
 
 <ImagePolicy />
 
-The ceiling in the app:
+To restrict image copies to unmetered connections, set the limit in the app.
 
 ```swift
 TracewayOptions(
@@ -114,13 +114,13 @@ TracewayOptions(
 )
 ```
 
-**What Wi‑Fi only means on iOS.** The SDK asks `NWPathMonitor`: a path that is satisfied and neither expensive nor constrained is unmetered. Cellular, a personal hotspot and Low Data Mode count as metered.
+**Wi-Fi only on iOS.** The SDK uses `NWPathMonitor`. It treats an available connection as unmetered unless the path is expensive or constrained. Cellular data, a personal hotspot and Low Data Mode all count as metered.
 
-The size limits, the same on iOS, Android and Flutter:
+**Image size and storage limits**
 
 <ImageLimits />
 
-What is recorded on iOS:
+**Which iOS images appear in replay**
 
 - The image a `UIImageView` shows, and the photo contents of image layers, which is how SwiftUI draws its images.
 - SF Symbols and template images keep their shape whatever the policy: monochrome symbols in their tint, palette and multicolor symbols in their own colors.

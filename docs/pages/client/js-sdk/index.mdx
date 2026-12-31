@@ -119,7 +119,7 @@ captureMessage("User completed checkout");
 
 ## Logs
 
-`log(message, level?, attributes?)` records a log line of your own. The level is a `TracewayLogLevel`: `"trace"`, `"debug"`, `"info"` (the default), `"warn"`, `"error"` or `"fatal"`; an unknown level counts as `"info"`. Attribute values are strings, numbers or booleans.
+Use `log(message, level?, attributes?)` to add your own log lines. The level defaults to `"info"` if omitted or unknown. Attribute values can be strings, numbers or booleans.
 
 ```javascript
 import { log } from "@tracewayapp/frontend";
@@ -128,7 +128,9 @@ log("cart synced", "debug", { items: 3 });
 log("payment provider slow", "warn", { provider: "stripe" });
 ```
 
-A `log()` line is handled like a `console.*` line. It belongs to the console signal, so it is kept on the device by default and uploaded with an error, the console `minSeverity` applies (default `info`: the `debug` line above is dropped), remote rules can stream it or switch it off, and `captureLogs: false` turns it off. On the wire it is an OpenTelemetry log record without an event name: the body is the message, the severity number and text come from the level (trace 1 `TRACE`, debug 5 `DEBUG`, info 9 `INFO`, warn 13 `WARN`, error 17 `ERROR`, fatal 21 `FATAL`), and the attributes are the global ones, then yours, then `log.source = "api"`. Use [`captureMessage`](/client/js-sdk/messages) for a line that should open an issue.
+By default, the SDK drops the debug line above and buffers the warning. Both `log()` and `console.*` use the console signal. Its `minSeverity` defaults to `info`. Remote rules can stream or disable this signal, and `captureLogs: false` disables it in the app. Use [`captureMessage`](/client/js-sdk/messages) to open an issue.
+
+The SDK sends the message as the body of an OpenTelemetry log record with no event name. It applies global attributes, then the attributes from the call, then `log.source = "api"`. The severity numbers are `TRACE` 1, `DEBUG` 5, `INFO` 9, `WARN` 13, `ERROR` 17 and `FATAL` 21.
 
 ## Screens and navigation
 
@@ -142,9 +144,9 @@ Exceptions, messages, log lines (`console.*` and `log()`) and actions (`recordAc
 | `app.screen.duration_ms` | How long the screen had been shown                                                                                        |
 | `viewport`               | The window's size in CSS pixels, `1280x720`                                                                               |
 
-A screen is a path of the address: `history.pushState`, back and forward to another path start a new one, a change of the query or the hash does not. Navigation records carry `app.screen.name` and `app.screen.route` of the screen they arrive at. Attributes you pass yourself win over these.
+Changing the path with `history.pushState`, Back or Forward starts a new screen. Changing only the query or hash keeps the current screen. Navigation events include the destination's `app.screen.name` and `app.screen.route`. Attributes you supply take precedence.
 
-For navigation the address does not show (a memory or hash router, a modal, the step of a wizard), report it:
+Call `recordNavigation` when the path doesn't change, for example when a modal opens or a user advances through a form.
 
 ```javascript
 import { recordNavigation } from "@tracewayapp/frontend";
@@ -152,11 +154,17 @@ import { recordNavigation } from "@tracewayapp/frontend";
 recordNavigation("/orders/42", "push", "/orders", "/orders/:id"); // path, action, from, route
 ```
 
-`recordNavigation(path, action = "push", from?, route?)` records a navigation with the same attributes as the mobile SDKs (`url.full`, `navigation.action`, `browser.navigation.type`, `navigation.to`, `navigation.from`, `app.screen.name`, `app.screen.route`), and the screen it reports is the one later records carry until the address changes. A `route` also names the page for metrics, like `setRoute`. Every arrival starts a new page view of the [performance metrics](/learn/client-metrics); a `"replace"` of the same path does not, and `"remove"` is not an arrival: the record has no `navigation.to` and the screen stays as it was. A report that names the view the SDK has just opened from the address renames that view instead of starting a second one. That is the first report within a second of the view's start, when its path is the view's own path (a `history.pushState` to it just before), or when the view is the page load's and the address has not changed since: a hash or memory router naming its landing screen, so each load is one page view, filed under the reported route. Any other report closes the current view and starts a new one, so a real change of address in the first second still counts both pages.
+`recordNavigation(path, action = "push", from?, route?)` sets the screen for subsequent records. Supplying `route` also names the page in [performance metrics](/learn/client-metrics), as `setRoute` does.
+
+- A new destination starts a page view. Using `"replace"` with the current path keeps the same view.
+- `"remove"` leaves the current screen unchanged and omits `navigation.to`.
+- If the SDK already opened a view, your first report within one second can name that view without double-counting it. This applies when the paths match or when a hash or memory router names the landing screen before the address changes.
+
+The navigation record includes `url.full`, `navigation.action`, `browser.navigation.type`, the destination in `navigation.to` and `navigation.from` if supplied. It also carries the screen attributes above.
 
 ### Route names
 
-Metrics are grouped by page, and a page is named by its route template (`/orders/:id`), so two orders are one series; the same template names the screen on exceptions, log lines and actions. The SDK takes the template from the app's router wherever it can read the router from the page, and a name set with `setRoute` wins over it:
+Use a route template such as `/orders/:id` to group all order pages into one series. The same template names the screen on exceptions, logs and actions. The SDK reads the route from supported routers. A name you set with `setRoute` takes precedence.
 
 | Router                                        | What names the route                                                                                             |
 | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
@@ -178,14 +186,16 @@ Metrics are grouped by page, and a page is named by its route template (`/orders
 - **Automatic retry**: Batches that fail with a retryable status (such as 429 or 503) are retried with backoff; with `buffer.persist` they also survive page loads (see [Flush & Lifecycle](/client/js-sdk/flush))
 - **Stack trace capture**: Full stack traces are captured for exceptions, with the screen the page showed
 - **Custom attributes**: Attach metadata to exceptions for better debugging
-- **Distributed tracing**: Records `fetch` and `XMLHttpRequest` calls as spans and sends the W3C `traceparent` header, so a browser request and the backend work it caused share one trace. This covers `$.ajax()` and browser Axios with no extra setup. `startInteraction` ties the steps of one user action together, and `tracer()` gives you the SDK's OpenTelemetry tracer for spans of your own (see [Distributed Tracing](/client/js-sdk/distributed-tracing))
+- **[Distributed tracing](/client/js-sdk/distributed-tracing).** The SDK records `fetch` and `XMLHttpRequest` calls as spans, including requests from `$.ajax()` and browser Axios. Same-origin requests carry `traceparent` by default. Allow other API origins with `propagateTraceHeaderCorsUrls`. Use `startInteraction` to group requests and `tracer()` to add spans.
 - **Performance metrics**: web vitals, route changes and requests are aggregated on the device and sent as histograms. A poor LCP, INP or CLS names the element behind it, and a slow interaction also reports which part took the time (see [Performance Metrics](/learn/client-metrics) and [stable element names](/learn/rum-best-practices#10-give-the-controls-people-use-a-stable-name))
 - **Session replay and breadcrumbs**: kept on the device and uploaded with an error, a trigger or a capture. Input values are masked by default, `class="traceway-mask"` and `class="traceway-blank"` hide other parts of the page, and `replay.images` decides what the replay shows of pictures (see [Configure Session Capture](/client/js-sdk/session-capture))
 - **Remote collection settings**: change what browsers send from the **Data Collection** page, without a release (see [Remote SDK Config](/learn/remote-config))
 
-## The SDK never breaks the page
+## How the SDK handles errors [#the-sdk-never-breaks-the-page]
 
-Nothing the SDK does may break the page. A failure of its own code, in a public function, an event listener, a timer, a `console.*` or `fetch` wrapper or the replay recorder, is contained, and the page's own call goes on as it would without the SDK (`debug: true` logs the failure). A call before `init()`, after `shutdown()` or with an argument the SDK cannot use does nothing. The page's own uncaught errors and rejections reach the page's handlers unchanged. `console.*` arguments are written without running the page's getters or `toJSON`, at most six levels deep and a thousand values per call.
+The SDK catches failures in its own calls, listeners, timers, wrappers and replay recorder. Enable `debug: true` to see those failures. Your page's error and rejection handlers still receive the original errors.
+
+When recording `console.*` arguments, the SDK skips getters and `toJSON`. It reads at most six levels and 1,000 values per call.
 
 ## API
 
@@ -222,10 +232,21 @@ Also exported: `DEFAULT_IGNORE_PATTERNS`, `SDK_VERSION`, the `TracewayFrontendCl
 
 ## Platform differences
 
-The browser SDK and the Traceway app SDKs ([Flutter](/client/flutter), [Android](/client/android), [iOS](/client/ios)) use the same names and send the same records. What differs:
+Browser replay records the DOM with rrweb. [Flutter](/client/flutter), [Android](/client/android) and [iOS](/client/ios) record wireframes. Flutter also supports video. The following differences matter if you instrument both a website and an app.
 
-- **Only in the browser**: replay is an rrweb recording of the page's DOM, where the apps record wireframes of their views (Flutter can also record video). Masks are classes in the markup (`traceway-mask`, `traceway-blank`, rrweb's `rr-*`), not a mask API with `TracewayMaskMode`. Navigation is recorded from the History API and route templates are read from the app's router (`trackRouter`, `routeFromParams`); `recordNavigation` is for navigation the address does not show. `console.*` is captured automatically. Web vital, resource timing, long task and route change timing events, `captureHttpServerErrors` and `bind` on an interaction exist only here.
-- **Only in the apps**: process-ending crash capture with native symbolication, `reportFullyDisplayed()` and the `app.*` performance metrics (app start, slow and frozen frames, hangs), the mask API (`TracewayMask`, `View.tracewayMask`, `UIView.tracewayMask`, `.tracewayMask(_:)`) with its blur and blank modes, and the frame options (`fps`, `maxBufferFrames`).
-- **Same feature, browser idiom**: the start call is `init({ token, baseUrl })` (Flutter `Traceway.run`, Android `Traceway.init`, iOS `Traceway.initialize`, with the same `token` and `baseUrl`). The switch that allows replay is `sessionRecording`, on by default, where the apps have `screenCapture`, off by default: a browser app records replay unless it sets `sessionRecording: false`. The apps' `sampleRate` and `persistToDisk` options are collection settings here: `collection.signals.errors.sampleRate`, `collection.signals.messages.sampleRate` and `collection.buffer.persist`. `beforeCapture` gets a `TracewayCapturedError` whose stack is `stack` (the apps: `stackTrace`). `getInstanceId()` and `currentSessionId()` are functions (iOS has the properties `instanceId` and `currentSessionId`); `flush(timeoutMs?)` takes milliseconds (Swift `flush(timeout:)` takes seconds); cross-origin trace headers are set with `propagateTraceHeaderCorsUrls` (apps: `propagateTraceHeaderUrls`; a string is a URL prefix in both); `tracer()` is a function (`Traceway.tracer` on the apps). `app.screen.name` is the route template when one is known and the path otherwise (the apps name a screen by its path or class and put the template in `app.screen.route`), `viewport` is in CSS pixels, and the first screen's time counts from `init()`. `replay.images`: `"wifi"` records URL references and never pixels, since the browser has no reliable network type; `"always"` adds small copies of pictures the page may read; `"off"` blanks pictures as on the apps.
+| Task | Browser | Flutter, Android and iOS |
+| --- | --- | --- |
+| Start the SDK | `init({ token, baseUrl })` | `Traceway.run`, `Traceway.init` or `Traceway.initialize` |
+| Allow replay | `sessionRecording`, on by default | `screenCapture`, on by default since 2.2.0 |
+| Hide sensitive content | `traceway-mask` and `traceway-blank` classes | A widget or view mask with blur and blank modes |
+| Control error and message sampling | `collection.signals.errors.sampleRate` and `collection.signals.messages.sampleRate` | `sampleRate` |
+| Persist the buffer | `collection.buffer.persist` | `persistToDisk` |
+| Read an error in `beforeCapture` | `stack` on `TracewayCapturedError` | `stackTrace` |
+| Allow trace headers | `propagateTraceHeaderCorsUrls` | `propagateTraceHeaderUrls` |
+| Read the tracer | `tracer()` | `Traceway.tracer` |
+
+In the browser, call `getInstanceId()` and `currentSessionId()`. Swift exposes `instanceId` and `currentSessionId` as properties. `flush(timeoutMs?)` takes milliseconds in JavaScript and `flush(timeout:)` takes seconds in Swift.
+
+With the default `wifi` [image policy](/client/js-sdk/session-replay#replay-images), the browser keeps URLs on every network. The mobile SDKs can include image copies on unmetered connections.
 
 For React Native and Expo apps, use [`@tracewayapp/react-native`](/client/react-native) instead. From 2.1.0 it runs this SDK's telemetry pipeline, with session replay recorded by the native Android and iOS SDKs.

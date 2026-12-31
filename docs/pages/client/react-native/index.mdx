@@ -346,7 +346,7 @@ The dashboard replays the recorded views as HTML: boxes with their colors, borde
 | `View`                                                                                  | box with background, border, radius, `overflow: hidden` | the same; dashed and dotted borders are drawn solid                                                                             |
 | `Text`                                                                                  | text with size, color, weight, style and alignment      | text with font, color, letter spacing, line height and alignment; padding inside a `Text` is not shown before React Native 0.87 |
 | `Image`                                                                                 | placeholder, or the picture when `replay.images` allows | the same; an animated image is one picture per frame within the limits                                                          |
-| `TextInput`                                                                             | field with masked text and its placeholder              | the same                                                                                                                        |
+| `TextInput`                                                                             | placeholder and text (masked by default)              | the same                                                                                                                        |
 | `ScrollView`, `FlatList`                                                                | scrolled content, clipped                               | the same                                                                                                                        |
 | `Switch`                                                                                | a switch in its state                                   | the same                                                                                                                        |
 | `Modal`                                                                                 | above the screen, with its dim                          | the same                                                                                                                        |
@@ -356,7 +356,7 @@ The replay uses the dashboard's fonts, not the device's, so text can wrap differ
 
 ### Images
 
-The pictures image views show can be recorded into the wireframe instead of placeholders. The `replay.images` setting of the [collection settings](/learn/remote-config/reference#replay) chooses when, and the `replayImages` option caps it:
+[`replay.images`](/learn/remote-config/reference#replay) controls when the SDK saves a small copy of an image. If the network or the app's `replayImages` option rules out a copy, the replay shows a placeholder.
 
 | `replay.images`  | Pictures                                      |
 | ---------------- | --------------------------------------------- |
@@ -365,11 +365,11 @@ The pictures image views show can be recorded into the wireframe instead of plac
 | `always`         | small copies, on any connection               |
 
 - `replayImages` (`"always"` by default) is the most `replay.images` may allow, so `replayImages: "off"` keeps every image a placeholder whatever a rule says.
-- Copies are downscaled JPEGs, at most 128 KiB per segment and 4 MiB per session. Past that, the segment is recorded with placeholders.
+- The SDK limits image copies to 128 KiB per segment and 4 MiB per session. A replay can show placeholders when it reaches these limits.
 
 ### Privacy masks
 
-Masks change the replay only; the user sees no difference. Typed text is always masked (`replay.maskAllInputs`, on by default). To hide anything else, wrap it:
+The SDK masks typed text by default (`replay.maskAllInputs: true`). Use `TracewayMask` to hide a whole section, including its children, regardless of that setting. The mask only affects the replay. The live app looks the same.
 
 ```tsx
 import { TracewayMask } from "@tracewayapp/react-native";
@@ -383,7 +383,7 @@ import { TracewayMask } from "@tracewayapp/react-native";
 </TracewayMask>
 ```
 
-`TracewayMask` is a `View` with the `testID` the native recorders look for, so `testID="traceway-mask"` or `testID="traceway-blank"` on a view of your own does the same. A tap inside a mask is recorded without the view's text.
+On a single `Text`, `Image` or `TextInput`, you can set `testID="traceway-mask"` or `testID="traceway-blank"` directly. A marker on a plain `View` may leave its children visible because React Native can flatten the view hierarchy. `TracewayMask` keeps the wrapper in the native hierarchy. Taps inside a mask omit the view's text.
 
 ## Network requests
 
@@ -471,7 +471,7 @@ A debug build gives readable stack traces as it is. A release build ships one mi
 
 ### Get the upload token
 
-Uploads use a dedicated **upload token**, not the project token. Open the project's **Connection** page, find the **Source Map Upload** card and click **Generate Upload Token**. Treat it like any other CI secret. Members with the `readonly` role cannot generate one.
+Open **Connection > Manual > Source Map Upload**. Select **Generate Upload Token** if the project doesn't have one yet. You need project write access. Keep the upload token in CI and use the separate project token in the app.
 
 ### Emit the source map
 
@@ -568,7 +568,7 @@ The API has the names of the [browser](/client/js-sdk), [Android](/client/androi
 - **Replay switch**: `sessionRecording` is on by default, as in the browser SDK. The native SDKs' `screenCapture` is on by default too (off up to 2.1.0).
 - **Screens** are reported by the app with `recordNavigation`. The native SDKs record activities, fragments and view controllers without code.
 - **Selectors** of click steps are compared with the selector recorded for the tap, not evaluated against the view tree (see [Naming views](#naming-views)).
-- **Masks** are a component, `TracewayMask`, or a `testID` (`traceway-mask`, `traceway-blank`).
+- Use `TracewayMask` for a group of views. A `testID` of `traceway-mask` or `traceway-blank` masks the element that carries it.
 - **Metrics**: sessions, users, crashes (fatal JavaScript errors), requests and your own, on the **React Native Performance** dashboard. App start, screen display times, frames, hangs, ANRs, out-of-memory kills and memory are measured only by the native SDKs.
 - **Crashes**: fatal JavaScript errors only. Native crashes, ANRs and app hangs are not reported.
 - **Unsent telemetry** is kept in memory, not on disk, so what is queued when the app is killed is lost. The Android recorder still stores the clip of a fatal error on disk.

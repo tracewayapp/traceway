@@ -91,7 +91,7 @@ If you self-host Traceway, upgrade the server to 2.0.11 or later first. Earlier 
 
 ### Other changes
 
-- **`init()` never throws.** What it cannot use is one warning, and the SDK stays off. `useTraceway()` (React, Vue) and `getTraceway()` (Svelte) no longer throw outside the provider or plugin; they return the same capture functions, which report once the SDK runs. A failure of the SDK's own code never reaches the page, see [The SDK never breaks the page](/client/js-sdk#the-sdk-never-breaks-the-page).
+- **Initialization and errors.** An invalid configuration logs a warning and leaves the SDK off. Outside a provider or plugin, `useTraceway()` (React and Vue) and `getTraceway()` (Svelte) now return capture functions that start reporting when the SDK runs. See [How the SDK handles errors](/client/js-sdk#the-sdk-never-breaks-the-page).
 - **`beforeCapture` gets a `TracewayCapturedError`**: `{ error, type, message, isMessage, stack, attributes }`, where `error` is the value thrown or passed to `captureException`. `CapturedException` stays as a deprecated alias.
 - **`startInteraction(name, attributes?)` always returns a `TracewayInteraction`**, also before `init()`, where it only runs the work. It gained `spanId`, `isEnded`, `setAttribute(key, value)` and `end(failed?)`. See [Distributed Tracing](/client/js-sdk/distributed-tracing#trace-an-entire-interaction-explicitly).
 - **No OpenTelemetry globals are registered.** An app whose own spans got W3C `traceparent` propagation from Traceway's global propagator registers its own. `tracer()` gives you the SDK's tracer for spans of your own.

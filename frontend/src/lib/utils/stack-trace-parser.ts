@@ -23,6 +23,9 @@ export type ParsedStackTrace = {
 	groups: FrameGroup[];
 };
 
+// The server writes the offset without 0x.
+const dartSnapshotOffset = /^_kDart(?:(?:Isolate|Vm)SnapshotInstructions|SnapshotText)\+/;
+
 function isLibraryLocation(location: string): boolean {
 	return (
 		location.includes('node_modules') ||
@@ -31,7 +34,7 @@ function isLibraryLocation(location: string): boolean {
 		/^third_party\//.test(location) ||
 		/^lib\/ui\//.test(location) ||
 		/^package:(flutter(\/|_)|collection\/)/.test(location) ||
-		/SnapshotInstructions\+0x/.test(location)
+		dartSnapshotOffset.test(location)
 	);
 }
 
@@ -322,7 +325,7 @@ function extractPackageName(location: string): string {
 
 	if (/^third_party\//.test(location)) return 'dart sdk';
 	if (/^lib\/ui\//.test(location)) return 'dart:ui';
-	if (/SnapshotInstructions\+0x/.test(location)) return 'unresolved';
+	if (dartSnapshotOffset.test(location)) return 'unresolved';
 
 	return 'library';
 }
@@ -338,7 +341,8 @@ export function parseStackTrace(
 
 	const locationPattern = /^\s*.+:\d+:\d+$/;
 	const dartFramePattern = /^\s*#\d+\s+(.+?)\s+\((.+)\)\s*$/;
-	const dartUnresolvedPattern = /^\s*#\d+\s+(\S+SnapshotInstructions\+0x[0-9a-fA-F]+)\s*$/;
+	const dartUnresolvedPattern =
+		/^\s*#\d+\s+(_kDart(?:(?:Isolate|Vm)SnapshotInstructions|SnapshotText)\+(?:0x)?[0-9a-fA-F]+)\s*$/;
 	const iosResolvedPattern = /^\s*#\d+\s+(.+?)\s+\((.+)\)\s*$/;
 	const iosUnresolvedPattern = /^\s*#\d+\s+(.+?)\+0x[0-9a-fA-F]+\s*$/;
 

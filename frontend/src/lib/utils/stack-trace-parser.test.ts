@@ -173,3 +173,22 @@ describe('parseStackTrace with native frames', () => {
 		}
 	});
 });
+
+describe('parseStackTrace with obfuscated Dart frames', () => {
+	it('groups the frames the server could not resolve and keeps them out of the message', () => {
+		const parsed = parseStackTrace(
+			[
+				'Could not load banner: No ad to show.',
+				'#0  _kDartSnapshotText+1be787',
+				'#1  _kDartIsolateSnapshotInstructions+141e6b',
+				'#2  _kDartVmSnapshotInstructions+0x1a2b',
+				'#3  main (package:shop/main.dart:5:3)'
+			].join('\n')
+		);
+		expect(parsed.errorMessage).toBe('Could not load banner: No ad to show.');
+		expect(shape(parsed.groups)).toEqual([
+			'3 × unresolved',
+			'app main @ package:shop/main.dart:5:3'
+		]);
+	});
+});

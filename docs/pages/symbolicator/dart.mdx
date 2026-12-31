@@ -37,7 +37,7 @@ A plain `flutter build --release` keeps enough symbol information that crash tra
 flutter build apk --release --obfuscate --split-debug-info=build/symbols
 ```
 
-This writes ELF files like `app.android-arm64.symbols`, one per architecture you ship (`arm64`, `arm`, `x64`). Each is a stripped ELF carrying DWARF debug info and a `.note.gnu.build-id` note, plus the `_kDartIsolateSnapshotInstructions` and `_kDartVmSnapshotInstructions` symbols that anchor the snapshot sections. The engine reads the build ID from that note and the section base addresses from those symbols; that's everything a lookup needs.
+This writes ELF files like `app.android-arm64.symbols`, one per architecture you ship (`arm64`, `arm`, `x64`). Each is a stripped ELF carrying DWARF debug info and a `.note.gnu.build-id` note, plus the symbols that anchor the snapshot sections: `_kDartSnapshotText` in recent Dart (3.14), `_kDartIsolateSnapshotInstructions` and `_kDartVmSnapshotInstructions` in older ones. The engine reads the build ID from that note and the section base addresses from those symbols; that's everything a lookup needs.
 
 Apple platforms are the exception: Mach-O builds carry no GNU build-id note, so for iOS and macOS the debug ID is the build's Mach-O UUID instead (handled for you below).
 
@@ -112,13 +112,13 @@ Dart symbolication keys off a **non-symbolic** trace, identified by frame lines 
 #00 abs 7f1c2a0040 virt 0000000000241040 _kDartIsolateSnapshotInstructions+0x12340
 ```
 
-Each frame names a snapshot section, `_kDartIsolateSnapshotInstructions` (the app's own code) or `_kDartVmSnapshotInstructions` (the Dart VM), and an offset into it. The parser pulls three things from the surrounding text:
+Each frame names a snapshot section and an offset into it. Older Dart has `_kDartIsolateSnapshotInstructions` (the app's own code) and `_kDartVmSnapshotInstructions` (the Dart VM). Recent Dart (3.14) has a single section for both, `_kDartSnapshotText`. The parser pulls three things from the surrounding text:
 
 | Field | Source line | Used for |
 |---|---|---|
 | build ID | `build_id: '...'` | matching the trace to an uploaded `.symbols` |
 | architecture | `os: ... arch: ...` | picking the right per-arch `.symbols` |
-| frames | `#N ... _kDart...Instructions+0xOFFSET` | the PC offsets to resolve |
+| frames | `#N ... _kDart...+0xOFFSET` | the PC offsets to resolve |
 
 A trace that is already symbolic, or carries no recognizable Dart frames, passes through untouched.
 
@@ -126,9 +126,9 @@ A trace that is already symbolic, or carries no recognizable Dart frames, passes
 
 The build's `.symbols` is compiled into a range-lookup resolver (the [`.tw`](/symbolicator#the-tw-resolver-format) form). Each frame then resolves through these steps:
 
-1. **Compute the program counter.** The frame's offset is added to the base address of its section (isolate or VM), recovered from the snapshot instruction symbols. That absolute PC is what the lookup keys on.
+1. **Compute the program counter.** The frame's offset is added to the base address of its section (isolate, VM or the single one), recovered from the snapshot instruction symbols. That absolute PC is what the lookup keys on.
 2. **Look up the PC.** A binary search over the resolver's range table finds the PC's entry and its span of frames. DWARF inline information means one machine address can stand for several source frames, so a single `#N` offset can expand into a chain of inlined calls, innermost first.
-3. **Render.** Resolved frames print as `#N  Function (file:line:col)`. A frame with no match (a PC outside any known range, or symbols that weren't uploaded) keeps its raw form, `#N  _kDartIsolateSnapshotInstructions+0xOFFSET`, so the trace is never worse than it arrived. A maximum of **50 frames** are emitted, inline expansions included.
+3. **Render.** Resolved frames print as `#N  Function (file:line:col)`. A frame with no match (a PC outside any known range, or symbols that weren't uploaded) keeps its section and offset, such as `#N  _kDartSnapshotText+OFFSET`, so the trace is never worse than it arrived. A maximum of **50 frames** are emitted, inline expansions included.
 
 If no symbols are found for the build, every frame falls back to its raw offset form.
 

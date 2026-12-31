@@ -195,9 +195,9 @@ Operators, also used by [targeting conditions](/learn/remote-config/setup#create
 | `gt`, `gte`, `lt`, `lte` | compares as a number; in targeting conditions `value` must be a number (a numeric string is saved as the number) |
 | `version` | satisfies a version range such as `>=2.4 <3`: comparators separated by spaces or commas, dotted numbers compared part by part, so `1.10 > 1.9` |
 
-Text operators look at the first 4 KB of a value. There is no regular expression operator; `glob` backtracks to one point only, so it takes at most the length of the text times the length of the pattern.
+On the device, `contains`, `icontains`, `starts_with` and `glob` check the first 4,096 UTF-16 code units of a value. Use `glob` for wildcard patterns. The SDK does not accept regular expressions.
 
-A step's matcher is a condition with a `key`, or exactly one of `all`, `any` (each with at least one matcher) and `not`. `values` cannot contain `null`. An action's `signals: []` means no signals, which is how a replay-only clip is written; leaving `signals` out means all of them.
+Each `all` or `any` list must contain at least one matcher. A `values` list cannot contain `null`. For a replay-only action, use `signals: []`. Omitting `signals` selects every signal.
 
 ### Actions
 

@@ -121,7 +121,7 @@ A Log step matches a console line the app already prints, so journeys like the l
 | Click | A real click by the visitor whose target, or an element around it, matches the selector. A click on the icon or text inside a button still matches the button. Clicks made by scripts do not count |
 | Hover | The pointer enters a matching element. Moving between its children does not count again, and touch input never counts as a hover |
 | Navigation | The path of the new page matches the pattern, including upper and lower case. `/users/{id}` matches one non-empty segment, such as `/users/42`, and does not match `/users/42/edit`. The query and the fragment are ignored. Navigation inside a single-page app, a full page load in the same tab and a navigation the app reports with `recordNavigation(path, action, from, route)` all count |
-| Log | A log line equals the text, or contains it when you chose **Contains**. Both are case-sensitive. A log line is a console call, a record of the OpenTelemetry logs API or a Traceway message. Only the first 4 KB of a message are looked at |
+| Log | A console line, OpenTelemetry log record or Traceway message matches your text. **Exactly matches** and **Contains** are case-sensitive. For long messages, put the text near the start. See [matcher limits](/learn/remote-config/reference#matchers). |
 
 **Selectors.** Use ids, classes or data attributes that do not change between releases, such as `[data-action="open-user"]`. Tags, ids, classes, attributes and the descendant, child and sibling combinators are supported. Pseudo-classes such as `:hover`, comma lists and escaped characters are not. Quote an attribute value that is not a plain name: `[data-step="2"]`, not `[data-step=2]`, which browsers reject. Do not put a user's id or text with personal information in a selector.
 
@@ -211,11 +211,16 @@ The SDK matches events in order within one browser tab or app session.
 - **Every later step has a time limit**, measured from the step before it. Progress older than that is dropped.
 - **The lookback is limited by the buffer.** A trigger can only upload replay the device was still holding when the last step happened.
 
-Progress survives a page load. The browser keeps it in `sessionStorage`, scoped to the project token and the session, so a full page load on the same origin in the same tab continues the sequence once the settings have loaded. It does not join journeys across tabs, origins or sessions. If you change the steps or the actions of a trigger, progress made under the old version is thrown away. Where storage is blocked, the sequence still works within one page but does not survive a reload. A Flutter, iOS or Android app keeps the progress on disk, so a sequence continues after the app restarts within the same session.
+Changing a trigger’s steps or actions resets its progress. Otherwise, a sequence can continue within the same session.
 
-The rule reaches the device with the rest of [remote config](/learn/remote-config): over OpAMP, at the SDK's next poll. The replay and the telemetry leave through the SDK's normal exporters. The SDK announces `io.traceway.sdk.sequence-triggers/v1` over OpAMP, but the server does not act on it: every client the rule matches receives the trigger, and an SDK that cannot read one of these event matchers drops the whole trigger. The sequence format is Traceway's own, not an OpAMP standard. Its JSON form is in the [settings reference](/learn/remote-config/reference#matchers), and the steps shown on a session are a summary for reading, not code that runs.
+- **Browser.** The SDK saves progress in `sessionStorage` for the project and session. Reloading the same origin in the same tab resumes the sequence once settings load. If storage is blocked, the sequence works only until the page reloads.
+- **Flutter, iOS and Android.** The SDK saves progress on disk so the sequence can continue after an app restart.
 
-Recordings made by a trigger are a sample chosen for diagnosis. Use them to understand how a journey went wrong, not to count: they are not an unbiased base for a conversion rate or a reliability number, and what the browser reports is neither an audit trail nor proof that a transaction happened. Metrics and SLOs keep measuring every visit. [RUM](/learn/rum) shows how to go from a metric to the sessions behind it.
+The SDK picks up rules at its next [remote config](/learn/remote-config) poll. Traceway sends the trigger to every matching client. Older SDKs that don't recognize a matcher skip the whole trigger.
+
+The [matcher format](/learn/remote-config/reference#matchers) is specific to Traceway. The SDK advertises `io.traceway.sdk.sequence-triggers/v1` over OpAMP. The steps on the session page summarize the trigger that ran.
+
+Use these recordings to diagnose a problem. Because a trigger selects particular journeys, counting the recordings gives a biased conversion rate. Use [RUM](/learn/rum) metrics and SLOs to measure reliability and your transaction records to confirm a purchase.
 
 ## When a trigger does not fire
 

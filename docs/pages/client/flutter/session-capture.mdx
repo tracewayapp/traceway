@@ -151,12 +151,14 @@ TracewayOptions(
 
 For `Image`, `RawImage`, `FadeInImage` and the child of `Ink.image`, the replay depends on both the policy and the connection.
 
-| Effective policy | Network                     | The image in the replay                                                                                                                                                                         |
-| ---------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `off`            | any                         | a grey placeholder; no URL, no pixels                                                                                                                                                           |
-| `wifi`           | metered or unknown          | a network image (`Image.network`, `NetworkImage`, also inside `ResizeImage`) is its URL, which the browser fetches when the replay plays; any other image is a placeholder. Nothing is uploaded |
-| `wifi`           | unmetered (Wi‑Fi, Ethernet) | a small picture of its pixels, for network, asset, memory and file images alike                                                                                                                 |
-| `always`         | any                         | the same small picture                                                                                                                                                                          |
+| Effective policy | Network | What appears in replay |
+| --- | --- | --- |
+| `off` | Any | A placeholder without the image URL or pixels |
+| `wifi` | Metered or unknown | For network images, the player loads the original URL. Other images appear as placeholders. |
+| `wifi` | Unmetered | A small copy of each network, asset, memory or file image |
+| `always` | Any | A small copy, as on an unmetered connection |
+
+Network images include `Image.network` and `NetworkImage`, even when wrapped in `ResizeImage`.
 
 **Wi-Fi only in Flutter.** By default, the SDK estimates whether a connection is unmetered from active network interfaces (`wlan*` and `eth*` on Android, `en0` on iOS, Wi-Fi and Ethernet on desktop). It treats an unknown connection as metered. A phone hotspot can look like Wi-Fi.
 
@@ -176,11 +178,10 @@ TracewayOptions(
 
 **Which Flutter images appear in replay**
 
-- The picture is drawn from the image's decoded pixels on the raster thread and encoded in a background isolate: the part its `fit` and `alignment` show, tint and mirroring included. Until it is ready, the image shows its URL or the placeholder.
-- A `DecorationImage` (a `BoxDecoration` image, `CircleAvatar.backgroundImage`) keeps its URL or the placeholder: its pixels are not inlined. An animated image (a GIF) is not recorded frame by frame.
-- `off` applies as soon as the setting arrives: the frames held are dropped and the screen is taken again.
-- A video records the screen's pixels, images included, whatever the policy: hide an image there with `TracewayMask`.
-- With `debug: true` the console says when a picture was left out for its size or the session's budget.
+- Flutter draws the visible part of each image on the raster thread, preserving `fit`, `alignment`, tint and mirroring. A background isolate encodes it.
+- A `DecorationImage`, such as `CircleAvatar.backgroundImage`, keeps its URL or a placeholder. After the first three frames of an animated image, replay uses the URL or a placeholder until the animation stops.
+- With `debug: true`, the console explains when an image exceeds the size or session limit.
+- **Video includes images regardless of the wireframe setting.** Use `TracewayMask` to hide private images in both modes.
 
 ## Step 4: Choose which sessions upload replay
 

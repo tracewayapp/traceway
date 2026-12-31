@@ -5,7 +5,9 @@ The SDK copies each image at its displayed size, using one pixel per Android dp,
 | 384 px on the longest side | The SDK scales down the image and encodes a JPEG at quality 0.45. Transparent images use PNG with a 192 px limit. |
 | 48 KiB per image | The SDK tries once more at half size, then omits the copy. |
 | 128 cached images | The recorder evicts the least recently used image. It can copy it again later. |
-| 128 KiB per segment or clip | Each copy counts, including repeats. Android and Flutter keep the segment with placeholders. iOS starts a new streamed segment at the frame that would exceed the limit. A single oversized frame or clip falls back to placeholders. |
+| 128 KiB per segment or clip | Each embedded image data URL counts every time it appears in a snapshot or update. Android and Flutter replace images with placeholders if the segment exceeds the limit. iOS starts a new streamed segment at the frame that would exceed the limit. A single oversized frame or clip falls back to placeholders. |
 | 4 MiB per session | Each distinct image at a given size counts once, on upload. New images beyond the limit use placeholders or URLs. |
 
-The same image can appear in several uploads, so total traffic can exceed 4 MiB. The session's separate 50 MiB replay limit still applies. Session events include the image policy (`traceway.replay.images`) and image bytes (`traceway.replay.image_bytes`).
+The same image can appear in several uploads, so total traffic can exceed 4 MiB. The session's separate 50 MiB replay limit still applies.
+
+Check `traceway.replay.images` on the session for the policy at startup and `traceway.replay.image_bytes` for image usage.

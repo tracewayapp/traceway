@@ -118,11 +118,12 @@ func application(
 }
 ```
 
-UIKit view controllers are recorded as screens with no code. A SwiftUI app records no screens by itself: add [`.tracewayScreen("/home")`](#naming-screens) to each screen's root view, or call `Traceway.recordNavigation` from your router. Without it, its issues carry no screen. To choose what replay records and hides, see [Configure Session Capture](/client/ios/session-capture).
+The SDK automatically records UIKit view controllers as screens. For SwiftUI, add [`.tracewayScreen("/home")`](#naming-screens) to each screen's root view or call `Traceway.recordNavigation` from your router. Otherwise, issues in SwiftUI won't include a screen name. See [Configure Session Capture](/client/ios/session-capture) to choose what replay records and hides.
 
 - The data goes to Traceway Cloud (`https://cloud.tracewayapp.com`). For a self-hosted server, pass its URL too: `baseUrl: info?["TracewayURL"] as? String ?? ""`, with a `TRACEWAY_URL = https:/$()/traceway.mycompany.com` line in the `.xcconfig` and `<key>TracewayURL</key><string>$(TRACEWAY_URL)</string>` in `Info.plist`. A `baseUrl` without a scheme gets `https://`, and a blank one is Traceway Cloud.
 - Settings the SDK cannot use do not take the app down: `Traceway.initialize` returns `nil`, logs one `[Traceway] not started: …` line saying why (an empty token, a URL that is not HTTP(S)), and the app runs without the SDK. Without any token it can run [standalone](#standalone-without-a-traceway-server), sending only to another OpenTelemetry provider.
-- `initialize` does not hold up the launch. On the calling thread it installs the crash and exception handlers and the UIKit hooks, and makes the tracer; then it returns. Reading the SDK's state and what earlier runs left (their crashes, a fatal hang, unsent records) and setting up the uploads happen on the SDK's own queue. What the app records right after `initialize` is handled after that start, in order, so nothing is lost; `Traceway.tracer` and interactions work right away. `Traceway.currentSessionId` and `Traceway.instanceId` are the only calls that wait for the start, and only when they are read before it is done.
+- `initialize` installs the crash and exception handlers, UIKit hooks and tracer before returning. You can use `Traceway.tracer` and start interactions immediately.
+- The SDK restores state, reads reports from previous runs and prepares uploads on its own queue. It processes events recorded during startup in order. Reading `Traceway.currentSessionId` or `Traceway.instanceId` during startup waits for that work to finish.
 - To send logs, traces and metrics to another OpenTelemetry provider as well, or only there, see [Send telemetry to another OpenTelemetry provider](#send-telemetry-to-another-opentelemetry-provider).
 
 **Check it**: run the app with `TracewayOptions(debug: true)` and call `Traceway.captureMessage("Traceway works")`. It shows under **Issues** within seconds, and the Xcode console logs `[Traceway] started (2.3.0) for https://cloud.tracewayapp.com: …`. Without `debug`, the console still says when the token is rejected, when the server does not take iOS 2.x telemetry, and when a call came before `initialize`.
@@ -473,24 +474,11 @@ The replay preserves view styling, transforms, clipping and scroll positions. It
 
 ### Images
 
-The pictures `UIImageView`s show, and the image layers SwiftUI uses for photos, can be part of the replay. The `replay.images` setting of the [collection settings](/learn/remote-config/reference#replay) chooses when, and `TracewayOptions.replayImages` caps it:
+Replay can include images from `UIImageView` and SwiftUI photo layers. By default, the SDK copies them on unmetered connections. Cellular data, a personal hotspot and Low Data Mode count as metered.
 
-| `replay.images`  | Pictures                                                                      |
-| ---------------- | ----------------------------------------------------------------------------- |
-| `off`            | never: images are placeholders                                                |
-| `wifi` (default) | on an unmetered connection: not cellular, a personal hotspot or Low Data Mode |
-| `always`         | on any connection                                                             |
+Set `replayImages: .off` to keep photos out of every wireframe, even if a [Data Collection rule](/learn/remote-config/reference#replay) enables them. SF Symbols and template images keep their shape. Use a [privacy mask](#privacy-masks) to hide sensitive content.
 
-- The lower of the setting and `replayImages` (`.always` by default) applies, in the order `off`, `wifi`, `always`, so `replayImages: .off` keeps every image a placeholder whatever a rule says. Set the setting under **More settings** on a rule's **What to record** step, or in `collection` (`"replay": ["images": "always"]`).
-- `wifi` asks `NWPathMonitor`: a path that is satisfied and neither expensive nor constrained is unmetered. The connection is checked for each frame, so a picture recorded on Wi‑Fi stays in its clip. Only pictures follow the connection: everything else the SDK uploads (issues, logs, spans, metrics, the replay's wireframe, the config poll) goes out on any connection, cellular and Low Data Mode included.
-- A change to a stricter value (`always` to `wifi` or `off`, `wifi` to `off`) drops the frames the device holds and the clips it has not uploaded yet, and captures the screen again, so no picture recorded under the old value goes up after the change. A looser value drops nothing.
-- What is recorded is the bitmap the view shows, never a screenshot of the window, never anything under a [mask](#privacy-masks). SF Symbols and template images keep their shape either way.
-- Each picture is downscaled to its displayed size (one pixel per point): an opaque picture as JPEG at quality 0.45, at most 384 pixels a side; one with see-through pixels always as PNG (a JPEG would replay it as a black or white box), at most 192 pixels a side. One over 48 KiB is tried once at half size, then dropped.
-- A picture seen for the first time is encoded off the main thread: the frame that first shows it has the placeholder, a later one the picture. The same picture in many cells is sent once. The recorder keeps up to 128 pictures; a new one past that replaces the one shown longest ago. A session uploads at most 4 MiB of pictures, each counted once when a clip or segment that carries it is first uploaded; past that, placeholders. A picture is sent again in every clip and segment that shows it, within the 128 KiB a clip allows and the 50 MiB a session uploads.
-
-Each clip or streamed segment allows up to 128 KiB of embedded raster image data, glyphs included, counting base64 URLs each time they appear in snapshots or updates. Where a streamed segment would pass the limit (a grid being scrolled), it ends at that frame, and the next segment, with its own allowance, starts there, so the pictures keep showing. A clip that still exceeds the limit (a single screen with more pictures than that) keeps the layout, text and taps, with placeholders for its pictures.
-
-Session records carry `traceway.replay.images` (the policy in effect when the session started) and `traceway.replay.image_bytes`.
+See [image settings and size limits](/client/ios/session-capture#step-3-choose-whether-replays-show-images) for examples and how the recorder handles image-heavy screens.
 
 ### Privacy masks
 
@@ -817,7 +805,10 @@ The wireframe replay records what the screen shows (text fields are masked); mas
 ## Upgrading from 2.0
 
 - **Start with a token**: `Traceway.initialize(token: "YOUR_TOKEN", options: …)`, with `baseUrl: "https://traceway.mycompany.com"` only for a self-hosted server; Traceway Cloud (`https://cloud.tracewayapp.com`) is the default. Keep the token in an `.xcconfig` file, as in [Quick start](#quick-start).
-- **Connection strings still work**: `Traceway.initialize(connectionString: "YOUR_TOKEN@https://cloud.tracewayapp.com/api/report")` is deprecated and logs one warning per process naming the new form, and so is `Traceway.start(connectionString:options:)`. Every form of an old string is read the way the other Traceway SDKs read it: whitespace around it trimmed, split at the first `@` into the token and the server, `https://` added when there is no scheme (`http://` for `localhost`, `127.0.0.1`, `10.0.2.2` and `[::1]`), a query, fragment and trailing slashes dropped, then an `/api/report` or `/api` at the end. `token@cloud.tracewayapp.com/api/report` starts exactly like `initialize(token: "token")`. A string it cannot read (no token, no HTTP(S) URL) logs one line and the SDK stays off; nothing throws.
+- **Legacy connection strings.** `Traceway.initialize(connectionString:)` and `Traceway.start(connectionString:options:)` still work and log a deprecation warning once per process. For example, replace `Traceway.initialize(connectionString: "YOUR_TOKEN@cloud.tracewayapp.com/api/report")` with `Traceway.initialize(token: "YOUR_TOKEN")`.
+  - The SDK trims whitespace, splits at the first `@` and removes query strings, fragments, trailing slashes and a final `/api/report` or `/api`.
+  - If the URL omits the scheme, the SDK uses HTTPS. It uses HTTP for `localhost`, `127.0.0.1`, `10.0.2.2` and `[::1]`.
+  - A missing token or invalid server URL leaves the SDK off and logs the reason.
 - **No `/api/report`**: nothing in the SDK calls the old report endpoint, whatever URL it is given.
 - **`TracewayOptions`**: `reportHangsInDebug` now comes after `appHangThresholdMs`, as on Android; `beforeCapture` is `@Sendable`.
 - **OpenTelemetry**: Traceway no longer becomes the global OpenTelemetry provider when the app has none; make spans with `Traceway.tracer`.

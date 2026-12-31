@@ -134,10 +134,10 @@ TracewayOptions(
 
 **Which Android images appear in replay**
 
-- The bitmap an `ImageView` shows through a `BitmapDrawable` (the top bitmap of a layer drawable, as a Glide crossfade shows it), and bitmap backgrounds.
-- Vector drawables, shapes and small icons keep their usual look whatever the policy; animated images are not recorded frame by frame.
-- Jetpack Compose images stay placeholders: the semantics tree that Compose screens are recorded from holds no pixels.
-- A picture's style stays in the recording for 30 seconds after its view left the screen, so scrolling back does not encode it again.
+- The recorder copies bitmap backgrounds and the `BitmapDrawable` shown by an `ImageView`. For layered drawables, such as a Glide crossfade, it uses the top bitmap.
+- Vector drawables, shapes and small icons keep their appearance. Animated images appear as stills.
+- Jetpack Compose exposes layout information through the semantics tree. It omits the pixels, so images appear as placeholders.
+- The recorder keeps the image’s style for 30 seconds after the view leaves the screen. Scrolling back during that time can reuse the encoded image.
 
 ## Step 4: Choose which sessions upload replay
 

@@ -4,7 +4,7 @@ description: "Follow fetch and XMLHttpRequest calls from a browser to backend sp
 
 # Distributed Tracing
 
-The browser SDK records every `fetch` and XMLHttpRequest call as an OpenTelemetry CLIENT span and propagates its context in the W3C `traceparent` header. An instrumented backend extracts that header and joins the same trace, so the browser request and the server work share one trace in Traceway's trace view.
+The browser SDK records `fetch` and XMLHttpRequest calls as OpenTelemetry `CLIENT` spans. It can send the W3C `traceparent` header with a request so the browser and backend spans appear in one trace. The SDK skips its own telemetry requests.
 
 ## Initialize propagation
 
@@ -20,15 +20,25 @@ init({
 });
 ```
 
-Same-origin requests receive the header automatically, with no option. Cross-origin requests receive it only when their URL matches an entry of `propagateTraceHeaderCorsUrls`. A string is a URL prefix, as in the apps' `propagateTraceHeaderUrls`: `"https://api.example.com/"` matches every request to that host, and so does `"https://api.example.com"`: an entry that names a host matches that host only, on any port, not `https://api.example.com.other.net`. A regular expression is tested against the request URL. The API's CORS policy must allow `traceparent` in request headers. Axios and jQuery AJAX are covered because they use `fetch` or XMLHttpRequest; they need no additional interceptor. With `captureNetwork: false` requests are not instrumented, so no span is recorded and no header is sent.
+The SDK adds `traceparent` to same-origin requests automatically. For a cross-origin API, add a matching URL or regular expression to `propagateTraceHeaderCorsUrls` and allow `traceparent` in the API's CORS request headers.
 
-Configure your backend's OpenTelemetry instrumentation and exporter using the [OpenTelemetry guides](/client/otel). Standard trace-context extraction is all the backend needs; it replaces the custom header middleware once written for SDK 1.x.
+| Entry | Requests that receive the header |
+| --- | --- |
+| `"https://api.example.com/"` | Any path on the default HTTPS port |
+| `"https://api.example.com"` | The same host on any HTTPS port, including `:8443` |
+| `"https://api.example.com/v1/"` | Paths starting with `/v1/` on the default HTTPS port |
 
-A request's span ends when its response headers arrive. The SDK does not read the response body, so cancelling it (`response.body.cancel()`, a "stop generating" button on a streamed answer) stops the download as it would without the SDK. The app's own `Request` object is not changed: a copy of it carries `traceparent`.
+The SDK ignores case in the scheme and host. Paths are case-sensitive. None of these entries match `https://api.example.com.other.net/`. A regular expression runs against the request URL.
+
+Axios and jQuery AJAX need no extra interceptor when they use `fetch` or XMLHttpRequest. Configure [OpenTelemetry on the backend](/client/otel) to read the incoming trace context. Set `captureNetwork: false` in the browser to disable both request spans and header propagation.
+
+For `fetch`, the span ends when response headers arrive. The SDK uses a copy of your `Request` and leaves the response body for your app to read or cancel.
 
 ## When request spans are uploaded
 
-The header is sent whether or not the browser's span is uploaded, so the backend's spans always carry the browser's trace ID. The browser's own span follows the `network` signal, which is **buffered** by default: the span stays on the device and uploads with the breadcrumbs of an error, during a capture, or for the sessions `baselineSampleRate` selects. To see the browser span on every trace, stream the signal with `collection: { signals: { network: { mode: "stream" } } }`, with `recordAllSessions: true`, or with a [Data Collection rule](/learn/remote-config/setup).
+Header propagation and span uploads are independent. If the API receives the header, it can join the trace even when the browser span stays on the device.
+
+By default, the `network` signal is buffered. The browser sends spans with error breadcrumbs, during a capture or for sessions selected by `baselineSampleRate`. To send every request span, set `collection: { signals: { network: { mode: "stream" } } }` or use a [Data Collection rule](/learn/remote-config/setup). `recordAllSessions: true` also streams other signals and replay.
 
 ## Trace context and exceptions
 

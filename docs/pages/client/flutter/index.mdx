@@ -491,7 +491,9 @@ After a screen change, the SDK reads the widget tree under `Traceway` and transl
 - **Size.** Each segment starts with the whole screen, followed by changes. In a scrolling list, a 10-second segment without images took about 3 KB after compression (31 KB before). [Images](#images) can add up to 128 KiB per segment. An idle screen needs no further uploads.
 - **Capture rate.** The SDK reads up to 3,000 nodes per frame on the UI isolate. Background isolates compare frames, assemble segments and encode images. Small clips (up to 8 frames and 1,500 nodes) can be assembled locally. [The recorder slows down](/client/flutter/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app) if it falls behind. Session events report the mean time per read in `traceway.replay.capture_ui_ms`.
 - **Every platform**, Linux and Windows included: no video encoder and no native code are needed.
-- **Not pixel-exact.** The browser draws the text in its own font: Roboto's stack, or Apple's system font stack for an app running on iOS or macOS. Icons are drawn from a small picture of each glyph, made once per icon. Custom painting (`CustomPaint`, charts) is a dashed outline. Images follow the [image policy](#images). Web views, maps and other platform views, and video textures, are labeled placeholders: their pixels never pass through Flutter. Checkboxes, switches, radios, sliders, segmented buttons and progress indicators are drawn from their state; 3D transforms keep their perspective, blurs and grayscale filters are CSS filters, and shapes CSS has no shape for (beveled corners, stars, `ClipPath` clippers) become clip paths.
+- **Text and controls.** The player uses the Roboto font stack, or Apple’s system font stack for iOS and macOS apps. It draws icons from cached glyphs and uses each control's state to render checkboxes, switches, radio buttons, sliders, segmented buttons and progress indicators.
+- **Shapes and effects.** Replay preserves perspective, blur and grayscale. It uses clip paths for stars, beveled corners and `ClipPath` shapes.
+- **Placeholders.** Custom painting, including charts drawn with `CustomPaint`, appears as a dashed outline. Web views, maps, other platform views and video textures appear as labeled placeholders. For image widgets, see [Images](#images).
 - **Keyboard.** The soft keyboard, which the platform draws, is a neutral "Keyboard" box while the view's bottom inset is up, as on Android and iOS; its keys are never recorded.
 - **Typed text.** Text typed into fields is replaced with `*` unless a rule sets `replay.maskAllInputs: false`; obscured fields always are.
 
@@ -544,35 +546,13 @@ project(":flutter_quick_video_encoder") {
 
 ### Images
 
-The `replay.images` setting says when a wireframe may show the app's images: `off`, `wifi` (the default) or `always`. A rule sets it (**Data Collection** › rule › **What to record** › **More settings** › **Replay images**), or `collection: {'replay': {'images': 'off'}}` in the app. `TracewayOptions.replayImages` (`TracewayImagePolicy.off`, `.wifi`, `.always`; default `always`) is its ceiling: the policy in effect is the lower of the two, in the order `off`, `wifi`, `always`.
+By default, Flutter copies images into a wireframe on unmetered connections. On a metered or unknown connection, it keeps the URL for network images and uses placeholders for other images. The replay player can fetch the image from that URL.
 
-What a wireframe shows of an image is decided when the frame is captured, so a picture recorded on Wi‑Fi stays in its clip:
+To exclude both copies and URLs, set `replayImages: TracewayImagePolicy.off`. A [Data Collection rule](/learn/remote-config/reference#replay) can further restrict what your app allows. If your app needs to decide which connections count as unmetered, supply `isUnmeteredNetwork`.
 
-| `replay.images`  | Network                     | Images (`Image`, `RawImage`, `FadeInImage`, `Ink.image`'s child…)                                                                                                                                                                     |
-| ---------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `off`            | any                         | a grey placeholder; no URL, no pixels                                                                                                                                                                                                 |
-| `wifi` (default) | metered or unknown          | an image loaded from the network (`Image.network`, `NetworkImage` through `ResizeImage`, an `http(s)` URL) is an `<img>` with that URL, which the browser that plays the replay fetches; others are placeholders. Nothing is uploaded |
-| `wifi`           | unmetered (Wi‑Fi, Ethernet) | the pixels of every image, network, asset, memory or file, inlined as a small picture                                                                                                                                                 |
-| `always`         | any                         | the same                                                                                                                                                                                                                              |
+**Video includes images regardless of the wireframe setting.** Use [`TracewayMask`](#privacy-masks) to hide sensitive images in either mode.
 
-- **The picture** is made from the image's decoded pixels, never a screenshot: the part its `fit` and `alignment` show, at its displayed size (one pixel per logical pixel, longest side at most 384), tint and mirroring included. The raster thread draws it and a background isolate encodes it, as JPEG at quality 0.45; a picture with see-through pixels is never JPEG (it would replay as a box over white) but PNG, its longest side at most 192 px. One over 48 KiB is tried again at half size, then left out. The first frame shows the URL or the placeholder, a later one the picture.
-- **Bounded**: the same image at the same size is one picture however many widgets show it; at most 128 per recorder (the one shown longest ago makes room), and a session uploads at most 4 MiB of pictures, each counted once when it is first uploaded (see [the limits](/client/flutter/session-capture)). An animated image (a GIF) is not recorded frame by frame: after its first three frames it is its URL or the placeholder until it rests.
-- Each wireframe segment or clip allows up to 128 KiB of embedded raster image data, counting base64 URLs each time they appear in snapshots or updates. If the segment exceeds that total, the SDK sends it as a layout-only wireframe with placeholders for its images and icons and the same events, text masks and image positions. The next segment has its own allowance.
-- **Unmetered** is what `TracewayOptions.isUnmeteredNetwork` says when the app sets it (from `connectivity_plus`, say); otherwise the SDK guesses from the network interfaces that are up (Android `wlan*`/`eth*`, iOS `en0`, desktop Wi‑Fi and Ethernet), without a plugin. The guess reads the interfaces' names only: it takes a hotspot shared by a phone for Wi‑Fi, and any `wlan*` interface with an address, whatever carries the traffic. An app that must not upload pictures over mobile data answers `isUnmeteredNetwork` itself. Until the network is known, it counts as metered. The policy covers pictures only: replay, video and telemetry upload on any network.
-- A `DecorationImage` (a `BoxDecoration` image, `CircleAvatar.backgroundImage`) keeps its URL or the placeholder: its pixels are not inlined.
-- A stricter value (`always` to `wifi` or `off`, `wifi` to `off`) takes effect as soon as the setting arrives: the frames held and the clips not uploaded yet are dropped, and the screen is taken again. A looser value drops nothing. Every image inside a [mask](#privacy-masks) is a placeholder, and nothing of it is drawn or encoded.
-- Video records the screen's pixels, images included, whatever the policy: mask an image with `TracewayMask` to hide it there.
-- With `debug: true` the console says when a picture was dropped for its size or the session's budget.
-
-```dart
-TracewayOptions(
-  screenCapture: true,
-  isUnmeteredNetwork: () async => (await Connectivity().checkConnectivity())
-      .any((c) => c == ConnectivityResult.wifi || c == ConnectivityResult.ethernet),
-)
-```
-
-Session records carry `traceway.replay.images` (the policy in effect when the session started; `off` when the screen is not recorded) and `traceway.replay.image_bytes`. The Android and iOS SDKs inline the pictures of image views with the same encoding and limits.
+See [image settings and size limits](/client/flutter/session-capture#step-3-choose-whether-replays-show-images) for a `connectivity_plus` example and the behavior of different image widgets.
 
 ### Privacy masks
 
@@ -621,13 +601,17 @@ A mask follows a widget as it scrolls, moves or changes shape. The SDK reads the
 - Mask the contents of `showCupertinoDialog`, `showCupertinoModalPopup` and routes you push yourself.
 - For a `Hero` animation, put the mask inside the hero (`Hero(child: TracewayMask(child: …))`) so it travels with the widget.
 
-Text typed into fields is masked as well: in a wireframe it is replaced with `*`; in a video the text area of every field the user types into is pixelated, like a blur mask. A rule's `replay.maskAllInputs: false` turns this off, except for password fields (`obscureText: true`): in a wireframe their text is always replaced with `*`, and in a video they are always covered by an opaque box, which also hides the last character the field shows while the user types. Turning `maskAllInputs` back on drops the frames recorded without it and the clips made from them that are not uploaded yet.
+By default, wireframes replace typed characters with `*` and video pixelates the input area. A rule can turn this off with `replay.maskAllInputs: false`. Turning masking back on discards frames and pending clips recorded while it was off.
+
+Password fields (`obscureText: true`) stay hidden. Wireframes replace the text with `*`. Video covers the whole field with an opaque box, including the last character as the user types.
 
 `TracewayPrivacyMask`, the name in 1.x, is a deprecated alias of `TracewayMask`.
 
 ## Network requests
 
-Every dart:io HTTP request is recorded as a client span (method, URL, status, duration, byte counts) through `HttpOverrides.global`, which `Traceway.run()` installs with `captureNetwork: true`. This catches `package:http`, Dio, and any other library on the dart:io `HttpClient`, and keeps the app's own `HttpOverrides` proxy settings. Plugins that call a native SDK over a platform channel (Firebase, for example) send their requests outside Dart and are not recorded. The span ends when the response body has been read (or failed, or was cancelled); a body that is never read ends it after 10 s. No headers or bodies are recorded, and the SDK's own requests are not recorded.
+With `captureNetwork: true`, `Traceway.run()` installs `HttpOverrides.global` and preserves your app's proxy settings. Requests from `dart:io`'s `HttpClient`, including the default clients in `package:http` and Dio, produce client spans. The SDK skips its own requests and can't see calls made by native plugins such as Firebase.
+
+Each span records the method, URL, status, duration and byte counts. Headers and bodies stay out of the span. It ends when the body finishes, fails or is cancelled. If the app never reads the body, the span ends after 10 seconds.
 
 ### Clients that bypass dart:io
 
@@ -931,7 +915,9 @@ The demo app (`example/lib/main.dart`, release build) on Android 14. Bytes are r
 | Its video clip, with video replay   | one upload to `/api/recordings`                                                               | up to about 7.5 MB      |
 | A capture that streams video replay | one 10-second segment, and a poll every 60 seconds                                            | up to about 2.5 MB each |
 
-An OpAMP poll carries the full agent description (instance id, resource, session id, global attributes), so any server replica can answer it; the answer is 61 bytes unless a rule or a capture changed. A video clip's size depends on the screen and on how much moves. The figures are the ceiling at the encoder's 2 Mbit/s target, for a clip of the last 30 seconds and a segment of 10; a mostly still UI is far below it (10-second clips in 2.0 were 10 to 280 KB), and 2.1 sizes have not been measured on devices. A wireframe segment without pictures is a few kilobytes.
+Each OpAMP poll includes the instance ID, resource, session ID and global attributes. Any server replica can answer it. The response is 61 bytes when the configuration and captures haven't changed.
+
+The video figures are estimates at the encoder's 2 Mbit/s target for a 30-second clip or a 10-second segment. Actual size depends on the screen and how much moves. In 2.0, a mostly still screen produced 10 to 280 KB for 10 seconds. We haven't measured 2.1 video sizes on devices. A wireframe segment without images usually takes a few kilobytes.
 
 ![What one exception sends: the record goes to disk first, then the breadcrumbs and the clip](/flutter/flutter-exception-flow.png)
 

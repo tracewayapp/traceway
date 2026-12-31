@@ -114,7 +114,9 @@ A trigger is an ordered list of **steps** and a list of **actions**. Each step i
 | `emit` | Records a marker event you can search or trigger on |
 | `capture` | Starts a capture on this device: uploads the lookback, then streams for a duration that survives page loads |
 
-A trigger keeps its progress per session and can be limited with a sample rate, a cooldown and a maximum number of fires per session. The SDK checks text with `contains`, `icontains` (any case), `starts_with` and `glob` (`*` and `?`). There is no regular expression operator on purpose: a pattern sent from the server would run in the browser's backtracking regex engine, where one bad pattern can freeze the page. `glob` backtracks to one point only, so its worst case is the length of the text times the length of the pattern, never exponential, and it looks at most at the first 4 KB of a value.
+A trigger tracks progress within a session. Set a sample rate, cooldown or maximum number of matches per session to limit how often it runs.
+
+Use [text matchers](/learn/remote-config/reference#matchers) for a substring, prefix or wildcard pattern. For example, `glob` matches `Payment * failed` regardless of case. The SDK limits how much text it scans to keep matching fast on the device.
 
 ## Captures
 

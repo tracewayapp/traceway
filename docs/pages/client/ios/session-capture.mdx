@@ -122,8 +122,8 @@ TracewayOptions(
 
 **Which iOS images appear in replay**
 
-- The image a `UIImageView` shows, and the photo contents of image layers, which is how SwiftUI draws its images.
-- SF Symbols and template images keep their shape whatever the policy: monochrome symbols in their tint, palette and multicolor symbols in their own colors.
+- The recorder copies images from `UIImageView` and the layers SwiftUI uses to display photos.
+- SF Symbols and template images keep their shapes under every policy. Monochrome symbols use their tint. Palette and multicolor symbols keep their own colors.
 
 ## Step 4: Choose which sessions upload replay
 

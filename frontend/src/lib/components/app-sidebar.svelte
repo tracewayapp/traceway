@@ -1062,9 +1062,9 @@
 		{#if !iconMode}
 			<div
 				data-testid="sidebar-version"
-				class="flex shrink-0 items-center justify-center gap-1 border-t border-border px-2 pt-1.5 font-mono text-xs leading-4 wrap-anywhere text-muted-foreground select-text"
+				class="flex shrink-0 items-center justify-center gap-1 border-t border-border px-2 pt-1.5 font-mono text-[11px] leading-4 wrap-anywhere text-muted-foreground select-text"
 			>
-				<Tag class="size-3 shrink-0" aria-hidden="true" />
+				<Tag class="size-2.75 shrink-0" aria-hidden="true" />
 				{m.shell_version_number({ version })}
 			</div>
 		{/if}

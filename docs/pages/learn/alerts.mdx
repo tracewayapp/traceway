@@ -53,7 +53,7 @@ A message titled "Traceway Test Notification" arrives at the destination. In an 
   Testing an **Escalation policy** channel is not a dry run. It opens a real [page](/learn/on-call) and notifies whoever is on call. Resolve the test page on the On-Call page when you are done.
 </Callout>
 
-A test proves the channel, not the rule, and it is not recorded. Once a rule fires for real, the notification is listed under **Alerts > History** with its delivery status:
+A test checks delivery through the channel. To check the rule itself, wait for it to fire and look up its delivery status under **Alerts > History**. Test messages don't appear there.
 
 <img src="/alerts/history.png" alt="The Alert History page with five notifications from the last 7 days, each with its severity, rule, a subject that links to the dashboard, channel, status Sent and when it was sent" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2600} height={1280} decoding="async" loading="lazy" />
 
@@ -61,7 +61,7 @@ If nothing arrives, see [When no notification arrives](#when-no-notification-arr
 
 ## Channels
 
-Traceway supports the following channel types:
+Choose a destination for the rule.
 
 | Type | What it does | What it needs |
 |------|--------------|---------------|
@@ -77,7 +77,7 @@ Traceway supports the following channel types:
 
 Add one or more recipient addresses. Traceway sends the email to every listed recipient when a rule fires.
 
-On a self-hosted instance the server has to be able to send mail: set `SMTP_ENABLED=true` together with the other `SMTP_` settings. Without them the email is written to the server log and never delivered.
+If you [host Traceway yourself](/server), enable SMTP with `SMTP_ENABLED=true` and configure the other `SMTP_` settings. With SMTP off, Traceway writes the email to the server log without sending it.
 
 ### Setting up Slack
 
@@ -203,10 +203,12 @@ Rules monitor the current project. For browser and mobile projects, the dashboar
 | [AI Conversation Cost](#ai-conversation-cost) | A conversation's cumulative 24-hour cost exceeds a threshold | On ingest |
 | [AI Flagged Content](#ai-flagged-content) | An AI conversation matches a flagged content term | On ingest |
 | [Monitor Down](#monitor-down) | A monitor crosses its failure threshold | On state change |
-| [SLO Burn Rate](#slo-burn-rate) | An SLO burns its error budget faster than a threshold over both a long and a short window | Polled |
+| [SLO Burn Rate](#slo-burn-rate) | Both the long and short windows reach or exceed the burn-rate threshold | Polled |
 | [SLO Budget Consumed](#slo-budget-consumed) | An SLO has consumed at least a share of its window's error budget | Polled |
 
-The option tables below use the labels of the **New Rule** form. **Default** is the usual starting value for that rule type. The form itself opens with the same starting numbers for every type (a 5 minute lookback, for example), so compare them with this column before you save. When you create a rule with the CLI or the API, set every threshold in its `config` yourself. The server only fills in an omitted window (lookback, silence, baseline), Min Executions and the Impact Score Min Requests. It does not fill in a threshold, and the two SLO rule types are refused without their settings.
+These tables use the field names in **New Rule**. Check each value before saving. For example, the form can start with a five-minute lookback even when a rule's usual window is longer.
+
+For CLI or API requests, set the thresholds in `config` explicitly. The server supplies defaults for some windows and minimum counts. Both SLO rule types require their settings when you save the rule.
 
 ### New Issue
 
@@ -365,9 +367,13 @@ A recovery leaves the series' cooldown counting from its last alert. For a distr
 
 If a series is missing for an hour while others still report, the rule closes its alert with a "stopped reporting" notice or resolves its escalation page. A whole-metric outage keeps all alerts open. An incomplete scan also keeps missing series open because they may be outside the results.
 
-The "N more series" summary gets one recovery when a complete scan finds data and every reported series can be judged within the threshold. Series that appeared only in the summary receive no individual recovery. Each evaluation closes up to 50 individual alerts plus the summary. Firing state survives a backend restart. On upgrade, existing open and acknowledged pages for grouped metric rules are tracked for recovery. For chat and email, tracking starts with the first alert sent by the upgraded backend. Changing the rule's type, channel or condition, disabling it, or deleting it resolves its series pages and clears the firing state without sending recovery notices.
+The “N more series” summary gets one recovery when a complete scan finds enough data to confirm every reported series is within the threshold. Series covered only by the summary get no individual recovery. One evaluation can close up to 50 individual alerts plus the summary.
 
-Over the API the keys are the `groupBy` array of the rule config, for example `"groupBy": ["site_id"]`. An empty or repeated key answers 422.
+Open alerts survive backend restarts. After an upgrade, Traceway tracks existing open and acknowledged pages for recovery. For chat and email, tracking starts with the first alert the upgraded backend sends.
+
+Changing the rule's type, channel or condition, disabling it or deleting it resolves the series' pages and clears the alerts without sending recovery notices.
+
+In the API, put the keys in the rule's `groupBy` array, for example `"groupBy": ["site_id"]`. Empty or duplicate keys return `422`.
 
 ### No Data
 
@@ -419,7 +425,9 @@ An alert never holds the monitor back. If a rule's alert cannot be queued, the m
 
 To alert on a [PromQL or LogQL expression](/learn/slos#promql-and-logql-objectives), first define a Metric SLO with that query. The burn-rate and budget rules use its saved good and total slice counts.
 
-Fires when an [SLO](/learn/slos) spends its error budget faster than the threshold over both the long and the short window, and sends a recovery notice once either window drops below it. Both windows must burn: the short one keeps a burn that already ended from paging, the long one keeps a one-minute blip from paging. The short window also ends the alert soon after the burn stops, so the Long preset does not stay firing for days. The rule fires once when the condition starts and again only after it cleared, so it never re-pages every poll. The recovery notice is always Info.
+This rule fires when the [SLO](/learn/slos) burn rate reaches or exceeds the threshold in **both** windows. The long window filters out brief spikes. The short window checks that the problem is still happening.
+
+When either rate drops below the threshold, Traceway sends an **Info** recovery notice. The rule can fire again once it has recovered and its cooldown has elapsed.
 
 | Option | Default | Description |
 |--------|---------|-------------|
@@ -432,7 +440,7 @@ The form offers three presets: Fast (14.4x over 1h / 5m, pages when 2% of a 30-d
 
 ### SLO Budget Consumed
 
-Fires when an [SLO](/learn/slos) has consumed at least the configured share of its window's error budget, and sends a recovery notice when the budget climbs back above the line. Like SLO Burn Rate it fires on the transition only.
+This rule fires once when an [SLO](/learn/slos) has used at least the configured share of its error budget. It sends a recovery notice when the share falls below the threshold or the window no longer has data.
 
 | Option | Default | Description |
 |--------|---------|-------------|

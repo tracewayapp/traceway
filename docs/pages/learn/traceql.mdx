@@ -62,7 +62,11 @@ Start with `{} | count_over_time()` to check that the project has spans in the s
 
 Each point uses spans that started in the preceding chart interval. A five-minute point at 12:05 includes spans that started after 12:00 and up to and including 12:05. The last interval ends at the selected end time. The first point can include spans from up to one interval before the selected start. The chart aligns timestamps with the other metric sources. By default, Single Value and Gauge widgets show the latest sample.
 
-For a **total over the selected range**, choose Single Value, enter `{ kind = server } | count_over_time()` and check **Calculate one value per series over the entire time range**. The query then calculates one point per series using span starts after the selected start and through the selected end. For example, with 15 requests in the first five minutes and 5 in the last five minutes, the total is **20**. With the box unchecked and a five-minute interval, the latest count is **5**. The same choice computes a percentile over all matching spans in the range. Leave off `by (...)` when you want a single number across services.
+To count requests across the whole range, choose **Single Value**, enter `{ kind = server } | count_over_time()` and select **Calculate one value per series over the entire time range**. This includes spans that started after the range began, up to and including its end.
+
+For example, suppose a ten-minute range has 15 requests in the first five minutes and 5 in the last five. The total is **20**. With the box unchecked and a five-minute interval, the latest count is **5**.
+
+The same setting calculates a percentile over all matching spans in the range. Omit `by (...)` to get one number across services.
 
 For a series with data, counts and rates show zero in empty intervals. Averages and percentiles leave gaps. If nothing matches anywhere in the range, the chart has no series. Durations are in seconds.
 

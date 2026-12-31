@@ -62,8 +62,8 @@ The numbers in brackets are what the evaluator uses when a setting is missing. T
 | **AI Conversation Cost** | One conversation's cost over 24 hours reaches the threshold | $5 | Warning, Critical at 3x |
 | **AI Flagged Content** | An AI call matches a flagged term. The terms come from the project's AI settings. | Optional term list (empty means any flagged match) | Warning |
 | **Monitor Down** | Any monitor in the project goes down, plus a recovery notice when it comes back | None | Critical, recovery Info |
-| **SLO Burn Rate** | An SLO spends its error budget faster than the threshold over both the long and the short window, plus a recovery notice once either window calms down. Fires on the transition only. | SLO, long window 60 min, short window 5 min, threshold 14.4x; presets Fast 14.4x 1h/5m, Slow 6x 6h/30m, Long 1x 3d/6h; both windows round up to whole slices of a metric SLO | Warning, Critical at 2x the threshold, recovery Info |
-| **SLO Budget Consumed** | An SLO has used at least a share of its window's error budget, plus a recovery notice when the budget recovers. Fires on the transition only. | SLO, consumed 80% | Warning, Critical at 100%, recovery Info |
+| **SLO Burn Rate** | Both windows reach or exceed the threshold. Fires once and recovers when either window drops below it. | SLO, long window 60 min, short window 5 min, threshold 14.4x. Presets are Fast (14.4x, 1h/5m), Slow (6x, 6h/30m) and Long (1x, 3d/6h). Metric SLO windows round up to whole slices. | Warning, Critical when the long window reaches twice the threshold, recovery Info |
+| **SLO Budget Consumed** | The SLO has used at least the configured share of its error budget. Fires once and recovers when the share falls below the threshold or the window has no data. | SLO, consumed 80% | Warning, Critical at 100%, recovery Info |
 
 Metric Threshold supports a `tags` filter and `groupBy` dimensions. Without grouping, aggregation spans the matching series; prefer `max` (or `min` for lower-is-bad metrics) where one bad host could hide in an average.
 

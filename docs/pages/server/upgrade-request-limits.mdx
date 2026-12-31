@@ -65,11 +65,11 @@ The limits apply both to the body on the wire and to the decompressed data.
 | --- | --- |
 | OTLP traces, logs, profiles and backend metrics | 10 MiB |
 | OTLP metrics from browser and mobile projects | 64 KiB |
-| Session recording segments and native profiles | 64 MiB (`REPORT_MAX_BODY_MB`) |
+| Legacy reports, session recording segments and native profiles | 64 MiB (`REPORT_MAX_BODY_MB`) |
 
 Oversized requests return `413`. Split OTLP batches at the exporter. Exporters treat this response as permanent and drop the batch.
 
-Legacy reports have a compatibility exception. The server discards an oversized report and returns `200` with `X-Traceway-Discarded: body_too_large` to stop older SDKs from resending an ever larger batch. Monitor `traceway.ingest.oversized_discarded` to detect these drops.
+For an oversized legacy report, Traceway tries to read and discard the rest of the upload. If the remaining bytes fit within the same limit, Traceway returns `200` with `X-Traceway-Discarded: body_too_large` so older SDKs stop retrying. If more bytes remain or the read fails, it returns `413`. Monitor `traceway.ingest.oversized_discarded` to catch discarded batches.
 
 ## Ingest concurrency
 

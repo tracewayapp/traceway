@@ -947,8 +947,7 @@
 	<Sidebar.SidebarFooter
 		class={cn(
 			'border-border p-2 transition-[padding] group-data-[collapsible=icon]:border-t group-data-[collapsible=icon]:p-2.5 md:pb-0',
-			!iconMode &&
-				'relative z-10 shadow-[0_-10px_12px_-10px_rgb(15_23_42/0.2)] dark:shadow-black/90'
+			!iconMode && 'relative z-10 shadow-[0_-8px_8px_-8px_rgb(15_23_42/0.1)] dark:shadow-black/90'
 		)}
 	>
 		<Sidebar.SidebarMenu>

@@ -4,43 +4,39 @@ description: "Deploy a remote Traceway runner to execute Playwright browser moni
 
 # Remote Runners
 
-`traceway-runner` executes [browser monitors](/learn/monitors) for a Traceway instance running with `SYNTHETICS_BROWSER_MODE=remote`. The server only queues browser runs; runners claim them over an outbound long-poll, execute the Playwright spec in headless Chromium, and post the result back. HTTP and TCP monitors never need a runner, they run inside every image and every plain-binary deployment.
+Use `traceway-runner` to run [browser monitors](/learn/monitors) on a separate host. The server queues checks. Each runner polls for work, runs the Playwright script in headless Chromium and sends the result back. Traceway runs HTTP and TCP checks on the server in every deployment.
 
 <img src="/monitors/runner-architecture.svg" alt="Remote runner architecture: the runner long-polls the Traceway backend with the shared secret over outbound HTTPS, spawns Node and Playwright per claimed run, and executes the check spec in headless Chromium against your app" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', padding: '16px', boxSizing: 'border-box', borderRadius: '8px', background: '#0b0e14' }} />
 
-Use a runner when you want browser checks but:
-
-- your Traceway deployment is a plain binary or a non-browser image and you would rather not put Node and Chromium on that host,
-- you do not want user-authored check scripts executing on the box that holds your data,
-- you want to probe from a different network vantage point, or scale browser capacity horizontally.
-
-If you run a single host and are fine with checks executing there, [embedded mode](/server/browser#without-docker) is simpler: no secret, no extra process.
+A remote runner lets you isolate scripts from the server that stores your data, check your application from another network or add browser capacity. If you want everything on one host, see [embedded mode](/server/browser#without-docker).
 
 ## How runners authenticate
 
-Runners are deployment infrastructure, not dashboard entities. There is nothing to create in the UI and there are no per-runner tokens:
+Generate one secret for the server and its runners. Set the same value under two different environment variable names.
 
-- The server holds one shared credential, `SYNTHETICS_RUNNER_SECRET`. Every runner presents it as an `Authorization: Bearer` header on `POST /api/runners/poll` and `POST /api/runners/results/:runId`. Treat it like any other deploy secret.
-- A runner self-registers a liveness row under its `TRACEWAY_RUNNER_NAME` (defaults to the hostname) on first poll. The name is also its claim identity, so give each runner a unique name.
-- Traffic is outbound only. The runner long-polls the server (each poll is held up to 25 seconds), so it works behind NAT with no inbound ports and no firewall changes.
-- Rotation: change the secret on the server, restart it, update the runners, restart them. A runner presenting a stale secret exits immediately with a clear error.
-- The runner receives only the check script and the env vars configured on that check. Scripts run with an allowlisted environment, so they never inherit the server's env or the runner's own. Everything else about what a script can reach depends on the sandbox below.
-- If a runner dies mid-run, the server reclaims the stale run after 5 minutes. An expired run is recorded as `missed`, never executed late.
+| Host | Environment variable |
+| --- | --- |
+| Traceway server | `SYNTHETICS_RUNNER_SECRET` |
+| Each runner | `TRACEWAY_RUNNER_SECRET` |
+
+Each runner sends the secret as a bearer token when polling for work and reporting results. To rotate it, update and restart the server, then update and restart the runners. A runner exits if the server rejects its secret.
+
+Give each runner a unique `TRACEWAY_RUNNER_NAME`. It defaults to the hostname. The runner registers on its first poll and uses this name to claim checks. Each poll can wait up to 25 seconds. The runner initiates the connection, so it needs no inbound port.
 
 ## 1. Enable remote mode on the server
 
-Add to the Traceway backend's environment and restart it:
+Generate a random secret once and save it for the runners. Set these environment variables on the backend, then restart it.
 
 ```bash
-SYNTHETICS_BROWSER_MODE=remote
-SYNTHETICS_RUNNER_SECRET=$(openssl rand -hex 32)   # generate once, keep it
+export SYNTHETICS_BROWSER_MODE=remote
+export SYNTHETICS_RUNNER_SECRET="$(openssl rand -hex 32)"
 ```
 
-The backend refuses to start in remote mode without the secret. Two behaviors worth knowing: creating a browser monitor is rejected with a pointer here while the mode is `off`, and the poll endpoint answers `403` unless the mode is actually `remote`, so a runner pointed at a misconfigured server logs explicit errors instead of idling silently.
+The backend requires a secret in `remote` mode. If an authenticated poll returns `403`, check that the server started in `remote` mode. With browser mode `off`, you can't create browser monitors.
 
 ## 2. Prepare the runner host
 
-Any Linux, macOS, or Windows host with outbound HTTPS works. A small VM (2 vCPU, 2 to 4GB RAM) comfortably runs the default 2 workers; each concurrent Chromium costs roughly 300 to 500MB.
+The runner works on Linux, macOS and Windows. Give it outbound HTTPS access to Traceway and network access to the site you want to check. Allow roughly 300 to 500 MB per concurrent Chromium instance. The default is two workers.
 
 **Get the binary.** Each backend release attaches prebuilt binaries (`traceway-runner_linux_amd64`, `traceway-runner_linux_arm64`, and darwin/windows variants) to the GitHub release. Or build it yourself, it is CGO-free:
 
@@ -60,25 +56,38 @@ PLAYWRIGHT_BROWSERS_PATH=/opt/traceway-runner/browsers npx playwright install --
 
 `--with-deps` installs Chromium's system libraries on apt-based distros (Ubuntu, Debian). On Amazon Linux or other rpm-based distros, run `npx playwright install chromium` and install the shared libraries with your package manager instead.
 
-**Install bubblewrap.** Check scripts are code someone else wrote, and the env allowlist alone does not contain them. Without a sandbox, node runs as the same user as the runner, which means a script can read the runner's own `/proc/<pid>/environ` and recover the shared secret, overwrite `@playwright/test` in the harness to backdoor every later run, and read the run directory of a check executing beside it. On a fleet serving more than one team, all three are cross-tenant leaks.
+**Install bubblewrap on Linux.** Browser monitors run scripts supplied by project members. Without a sandbox, scripts run with the runner's file and process permissions. Limiting environment variables alone leaves the runner's credentials, the shared Playwright installation and other teams' check data at risk.
 
 ```bash
 sudo apt install bubblewrap     # or: sudo dnf install bubblewrap
 ```
 
-Then set `SYNTHETICS_BROWSER_SANDBOX=bwrap`. Each run gets its own pid, ipc, uts and user namespace with a fresh `/proc`, so the runner's process table and environment are not merely unreadable, they are absent. The harness is bind-mounted read-only and only that run's directory is writable, so poisoning fails with `EROFS`. The other runs' scratch directories are masked behind an empty overlay, so a run cannot read what a check working beside it downloaded or captured. Nothing under `/etc` is mounted except DNS, CA certificates and locale data, so a secret in the unit file or an `EnvironmentFile` is out of reach. The network namespace is deliberately shared, since probes exist to reach the internet.
+Set `SYNTHETICS_BROWSER_SANDBOX=bwrap` to require isolation. At startup, the runner checks `node --version` inside the sandbox with the same mounts it uses for checks.
 
-The default is `auto`, which uses bubblewrap when the host can run it and falls back to unconfined with a startup warning. Set `bwrap` explicitly in production: a host whose kernel forbids unprivileged user namespaces then fails at startup instead of quietly running scripts unconfined. The runner probes the sandbox at boot by executing `node --version` through the real bind set, so a broken host is caught before the first check.
+| Setting | If the sandbox check fails |
+| --- | --- |
+| `bwrap` | The runner refuses to start. Use this in production when scripts must run inside the sandbox. |
+| `auto` (default) | The runner logs a warning and runs scripts without the sandbox. |
+
+Each sandboxed run gets separate process, user, IPC and UTS namespaces and its own `/proc`. It sees the Playwright installation as read-only, can write to its own run directory and cannot see other runs' directories. The runner mounts selected system files for name resolution, certificates, fonts and other runtime needs.
+
+The sandbox shares the host's network. Choose a runner host with network access appropriate for the checks it will run.
 
 ## 3. Run it as a service
 
-Run the binary under a dedicated non-root user: it executes user-authored scripts. The account needs read and execute access to the harness and browsers, and its own writable directory for check runs:
+For the Linux service below, use a dedicated non-root account named `traceway-runner`. The account needs read and execute access to the Playwright installation and browsers, and a writable directory for check runs.
 
 ```bash
 sudo install -d -m 0700 -o traceway-runner /opt/traceway-runner/.runs
 ```
 
-A systemd unit:
+Save the shared secret in `/etc/traceway-runner.env` with permissions `0600` and owner `root`. Replace the placeholder with the value of `SYNTHETICS_RUNNER_SECRET` from the server.
+
+```dotenv
+TRACEWAY_RUNNER_SECRET=<shared_secret>
+```
+
+Save the unit as `/etc/systemd/system/traceway-runner.service`. Set `TRACEWAY_URL` to your instance's base URL and choose a unique name.
 
 ```ini
 [Unit]
@@ -91,7 +100,7 @@ User=traceway-runner
 ExecStart=/usr/local/bin/traceway-runner
 WorkingDirectory=/opt/traceway-runner
 Environment=TRACEWAY_URL=https://traceway.example.com
-Environment=TRACEWAY_RUNNER_SECRET=<the server's SYNTHETICS_RUNNER_SECRET>
+EnvironmentFile=/etc/traceway-runner.env
 Environment=TRACEWAY_RUNNER_NAME=prod-runner-1
 Environment=RUNNER_WORKERS=2
 Environment=SYNTHETICS_PLAYWRIGHT_DIR=/opt/traceway-runner
@@ -105,10 +114,11 @@ WantedBy=multi-user.target
 ```
 
 ```bash
+sudo systemctl daemon-reload
 sudo systemctl enable --now traceway-runner
 ```
 
-Shutdown is graceful: on SIGTERM the runner stops polling, lets in-flight runs finish or be reclaimed, and exits.
+On SIGTERM, the runner stops polling and cancels its active checks. The server reclaims stale claims after five minutes. It records expired runs as `missed`.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -117,17 +127,17 @@ Shutdown is graceful: on SIGTERM the runner stops polling, lets in-flight runs f
 | `TRACEWAY_RUNNER_NAME` | hostname | Unique name; the runner registers and claims runs under it. |
 | `RUNNER_WORKERS` | `2` | Concurrent browser runs (max 16). |
 | `SYNTHETICS_PLAYWRIGHT_DIR` | `.` | Harness dir containing `node_modules/@playwright/test`. |
-| `SYNTHETICS_BROWSER_SANDBOX` | `auto` | `auto`, `bwrap` or `off`. Isolates each spec in a bubblewrap namespace. Set `bwrap` on any fleet serving more than one team. |
+| `SYNTHETICS_BROWSER_SANDBOX` | `auto` | Use `bwrap` to require bubblewrap on Linux, `auto` to use it when available or `off` to disable the sandbox. |
 | `TRACEWAY_RUNNER_MONITORING` | unset | Optional `<project_token>@<url>`. The runner then reports to that project over OpenTelemetry: Go runtime metrics, one `browser_run` task per executed check (tagged `check_id`, `run_id` and `status`), and exceptions for infra failures, linked to the run's task. Values ending in `/api/report` still work. For host CPU and memory, install the [Traceway OTel Agent](/client/otel/host-agent) on the runner host. |
 
 ## 4. Verify
 
-- The runner log prints `polling https://... (workers: 2, harness: ...)` and then `run N (check M): executing` once browser runs are due.
-- `GET /api/health/deep` (with your `HEALTH_DEEP_TOKEN`) shows `synthetics.runnersOnline: 1` and, over time, `executedTotal` climbing with `missedTotal` flat.
-- In the dashboard, run history rows for browser monitors show `via <runner name>`, and failed runs carry their screenshot and logs links.
+1. Check the startup log for `polling` and your server URL. Confirm the worker count and sandbox mode.
+2. If you configured `HEALTH_DEEP_TOKEN`, call `GET /api/health/deep` with that bearer token. The `synthetics.runnersOnline` count includes runners seen in the last two minutes.
+3. When a browser monitor runs, look for `run N (check M): executing`. The dashboard's run history shows `via <runner name>`. Failed runs can include a screenshot and a link to the logs when those files are available.
 
 ## Scaling and operations
 
-- **More capacity** is just more runners, or a higher `RUNNER_WORKERS`. Work distributes itself: an idle runner claims the next queued run, a busy one is not asking.
-- **Upgrades**: replace the binary and restart. The version is reported per runner and visible in its liveness row.
-- **Same host as the server?** It works (point `TRACEWAY_URL` at `http://127.0.0.1:8082`), but on a single host [embedded mode](/server/browser#without-docker) does the same job with fewer moving parts. The runner earns its keep once scripts should live off the server box.
+- **Capacity.** Add runners or increase `RUNNER_WORKERS` up to 16 per runner. Check memory use as you add concurrent browsers.
+- **Upgrades.** Replace the binary and restart the service. The runner reports its version to the server.
+- **Local testing.** To connect to a server on the same host, set `TRACEWAY_URL=http://127.0.0.1:8082` if it listens on port 8082.

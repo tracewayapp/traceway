@@ -61,11 +61,11 @@ Set one variable on the backend and restart it:
 METRIC_ROLLUP_REPAIR=true
 ```
 
-The variable is read once, at startup. `true` (or `1`) turns the repair on; `false`, any other value, or no value leaves it off.
+Restart the backend to apply the setting. The worker scans the last year of the four tables, one day per query, then repairs affected partitions from newest to oldest. Older rows still read correctly and keep their current disk usage.
 
-A pass starts at startup. It scans the last year of the four tables, today first and going back a day per query, then works through every partition that holds unsorted rows, the newest first. Rows older than a year are left as they are: they read correctly, and only keep the disk they use. When a pass leaves nothing behind, the worker logs `metric rollup repair: complete, METRIC_ROLLUP_REPAIR can be unset` and ends. When a pass fails or skips a partition, it runs again an hour later, and at every restart. Leaving the variable set costs one scan of the four tables per start.
-
-With several backend instances you can set the variable on all of them. The instance that runs a pass holds a PostgreSQL advisory lock, and the others log `another instance is running it` and look again in an hour.
+- **Complete.** When the log says `metric rollup repair: complete, METRIC_ROLLUP_REPAIR can be unset`, remove the setting. Leaving it enabled causes another scan at every startup.
+- **Failed or skipped partitions.** The worker retries after an hour. Restarting the backend also starts another pass.
+- **Multiple instances.** You can enable repair on all of them. A PostgreSQL advisory lock lets one instance run a pass. The others log `another instance is running it` and check again an hour later.
 
 ### What a pass does to one partition
 
@@ -75,9 +75,9 @@ With several backend instances you can set the variable on all of them. The inst
 4. `ALTER TABLE ... DELETE IN PARTITION` removes the unsorted rows from that first day on, as a background mutation the worker polls.
 5. It moves once more, checks that the staging table is empty, and drops it. A staging table that still holds rows is never dropped: the pass ends with `merged rows are still in <table>` and the next one takes the partition up again.
 
-Every query the worker sends to a rollup table reads one day of it, so none of them runs into the five minutes after which the ClickHouse connection ends a query.
+The worker reads one day at a time to keep large scans within the ClickHouse connection's five-minute query timeout.
 
-Every step can be repeated, so a backend that is stopped or crashes at any point is picked up by the next pass without a row lost or counted twice. Do not drop a `_tagrepair_` table by hand while unsorted rows remain in its partition: the next pass would merge them a second time.
+After a restart, the worker can resume from the staging table. **Keep the `_tagrepair_` table while unsorted rows remain in its partition.** Removing it early can cause the next pass to merge those rows a second time.
 
 The worker refuses to start while a rollup view does not sort its tags, because the procedure is only safe when no new unsorted row can appear.
 

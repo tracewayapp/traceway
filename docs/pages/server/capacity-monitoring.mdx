@@ -102,11 +102,15 @@ Breadcrumbs inside older replay files don't count as standalone logs. Older SDKs
 
 Traceway discards excess records. OTLP responses use HTTP 200 and report the count in `partialSuccess.rejectedLogRecords`, with an explanation in JSON or protobuf. Older SDKs receive HTTP 200 and `X-Traceway-Dropped-Logs`. Retries after storage errors count against the allowance again.
 
-The first throttled request for an IP in each window, whichever allowance it exceeded, creates a **Client log volume exceeded: review this device or shared network** message issue in the customer's project, subject to the project's exception-ingestion permission. Its occurrence contains the trusted IP, rejected count for that request, configured limit, and the first rejected record's session/device identifiers when supplied. Customers can review it through Issues and follow the linked session. Repeated requests from that IP in the same window do not generate more review issues. A shared IP can represent several devices: the issue is a network-volume signal, not proof that the linked device alone caused the flood.
+If the project accepts exceptions, the first throttled request from an IP in each window creates a message in **Issues** titled **Client log volume exceeded: review this device or shared network**. It includes the trusted IP, the number of records rejected in that request, the limit and any session or device IDs from the first rejected record.
 
-Configure `TRUSTED_PROXIES` correctly: the limiter uses the same server-derived `ClientIP()` as sessions, never an IP in the uploaded log attributes. Untrusted forwarded headers do not change the key. The limiter holds at most 65,536 project/IP entries; when full it discards logs from unknown keys until expired entries can be reclaimed and increments `limiter_saturated_30s`. Existing active keys are not evicted to admit new ones.
+Use the linked session as a starting point. Several devices can share an IP and contribute to the same limit.
 
-Limits and counters reset on restart and are local to each replica. A deployment with N replicas can admit up to N times the configured budget without sticky routing or a shared external limiter. Fixed-window boundaries can also allow two budgets close together. The 1,000-record default is a starting point for runaway client logging; adjust it for shared corporate networks using observed traffic and review issues.
+Check `TRUSTED_PROXIES` if too many clients share a limit. Traceway uses the same server-derived IP as sessions and ignores IPs in log attributes and untrusted forwarding headers.
+
+The limiter tracks up to 65,536 active project and IP pairs. When full, it drops logs from new pairs and increments `limiter_saturated_30s` until a slot expires. Existing pairs keep their allowances.
+
+Each replica starts with fresh counters on restart. Without sticky routing or a shared external limiter, N replicas can accept up to N times the configured volume. A burst across a window boundary can also use two allowances in quick succession. Check traffic on shared networks before adjusting the default.
 
 ### Backend process (every 30s)
 
@@ -150,7 +154,9 @@ Not emitted in SQLite mode.
 | `traceway.ch.memory.tracking_bytes` | Memory the ClickHouse server is currently tracking |
 | `traceway.ch.memory.os_available_bytes` | Available OS memory on the ClickHouse host |
 
-The four `*.delta` insert counters come from `system.events`, which every ClickHouse server keeps for itself since it started. Behind a load balancer, as on ClickHouse Cloud, each tick is answered by one replica, so it reports what that replica counted since the reporter last read the same replica. The disk metrics carry the answering replica in the `replica` tag for the same reason: every replica has its own local disk. On ClickHouse Cloud the data lives in object storage, and the `default` disk holds each replica's cache and temporary files, which ClickHouse evicts on its own, so it runs fuller than a self-hosted data disk.
+Each ClickHouse replica has its own `system.events` counters. Behind a load balancer, each of the four `*.delta` insert metrics measures the change since Traceway last sampled the **same replica**. The time between samples can vary.
+
+Use the `replica` tag to compare disks. On ClickHouse Cloud, data lives in object storage. The `default` disk holds a replica's local cache and temporary files, so it can look fuller than a self-hosted data disk.
 
 ### Session recording uploader (every 10s)
 
@@ -219,7 +225,9 @@ Reported only while the opt-in [metric rollup repair](/server/repair-metric-roll
 
 Source maps and bundles live in blob storage at `sourcemaps/{projectId}/{filename}`. The default memory cache holds compiled artifacts with flat token tables and interned names. A cache entry’s size is the compiled size. Concurrent lookups for the same key share a load within the process.
 
-Lookups that find no map (or fail to load one) are negative-cached per filename with an escalating cooldown: a missing map starts at 1 minute, a transient failure at 15 seconds, and each consecutive failure doubles the cooldown up to a 15 minute cap. Uploading a file clears its cooldown and evicts any cached resolver on the instance that handled the upload; in multi-instance deployments the other instances retry within their remaining cooldown. This keeps JS projects that never upload maps from generating a steady stream of storage reads, and keeps a storage outage from adding read-timeout latency to every exception report.
+After a failed lookup, Traceway waits before trying the same file again. The first wait is one minute for a missing map or 15 seconds for a temporary storage failure. Consecutive failures double the wait up to 15 minutes.
+
+Uploading a file clears the wait and any cached resolver on the instance that received it. Other instances retry on the next lookup after their own wait expires.
 
 Upgrading from 1.7? The flat storage layout is new in 1.8 and existing maps are migrated automatically at startup; see [Upgrading to 1.8](/server/upgrade-1-8).
 

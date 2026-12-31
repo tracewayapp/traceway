@@ -336,11 +336,11 @@ Browser monitors execute real user-authored JavaScript, so where that code runs 
 | `embedded` | The backend spawns Playwright in-process. Ships ready to go in the [`:browser` image](/server/browser), or [without Docker](/server/browser#without-docker) on any host with Node and a Playwright harness. |
 | `remote` | The backend only queues browser runs; one or more [**runners**](/server/runner) claim and execute them. |
 
-Runners are deployment infrastructure, managed by whoever operates the server, not by dashboard users. There is nothing to create in the UI: set a shared secret on the server (`SYNTHETICS_RUNNER_SECRET`, required for `remote` mode) and start the `traceway-runner` binary anywhere with outbound HTTPS. Each runner self-registers under its name on first poll and only makes outbound connections (long-polling), so it works behind NAT with no inbound port. Work distributes itself: an idle runner claims the next queued run, a busy one is not asking, so adding capacity is just starting more runners. Rotate the fleet credential by changing the secret and restarting the runners.
+In **remote** mode, set `SYNTHETICS_RUNNER_SECRET` on the server. On each runner, set `TRACEWAY_RUNNER_SECRET` to the same value and `TRACEWAY_URL` to your Traceway instance. Start `traceway-runner` on a host with outbound HTTPS access. It registers on its first poll and needs no inbound port.
 
-The [Remote Runners guide](/server/runner) walks through the whole setup: getting the binary, preparing the Playwright harness, a systemd unit, verifying the runner is attached, and operations like rotation, scaling, and per-runner self-monitoring via `TRACEWAY_RUNNER_MONITORING`.
+See [Remote Runners](/server/runner) for installation, Playwright setup, service configuration, credential rotation and monitoring.
 
-Browser scripts run with an allowlisted environment: they see the variables configured on the monitor, never the server's own environment. In embedded mode the scripts still execute inside the Traceway container as arbitrary code, which is the trade-off for one-container convenience; use `remote` mode to keep them off the box entirely.
+**Choose where scripts can run.** Traceway limits the environment variables passed to a script. In embedded mode, monitor authors can still run code inside the backend container. Use a remote runner on a separate host to isolate that work.
 
 ## Configuration
 

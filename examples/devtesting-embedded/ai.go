@@ -39,6 +39,7 @@ var chatProviders = []struct {
 	{"HOPSCOTCH", "hopscotch", "https://api.hopscotchlabs.ai/v1/chat/completions", "z-ai/glm-5.3"},
 	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
 	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
+	{"AIAPI_NETWORK", "aiapi-network", "https://api.aiapi.network/v1/chat/completions", "deepseek-v4.1-flash"},
 }
 
 type chatGateway struct {
@@ -125,6 +126,7 @@ type orResponse struct {
 		CompletionTokens      int64   `json:"completion_tokens"`
 		TotalTokens           int64   `json:"total_tokens"`
 		Cost                  float64 `json:"cost"`
+		CostUSD               float64 `json:"cost_usd"`
 		TotalCostMicrodollars *int64  `json:"total_cost_microdollars"`
 	} `json:"usage"`
 	Error *struct {
@@ -304,8 +306,8 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	)
 	if micros := resp.Usage.TotalCostMicrodollars; gateway.system == "trustedrouter" && micros != nil {
 		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", float64(*micros)/1_000_000))
-	} else if resp.Usage.Cost > 0 {
-		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", resp.Usage.Cost))
+	} else if cost := cmp.Or(resp.Usage.Cost, resp.Usage.CostUSD); cost > 0 {
+		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", cost))
 	}
 
 	return &resp, nil

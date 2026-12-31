@@ -70,6 +70,27 @@ func TestTrustedRouterGateway(t *testing.T) {
 	}
 }
 
+func TestAIAPIGateway(t *testing.T) {
+	clearChatEnv(t)
+	t.Setenv("AIAPI_NETWORK_API_KEY", "aiapi-network-key")
+	want := chatGateway{
+		system:   "aiapi-network",
+		endpoint: "https://api.aiapi.network/v1/chat/completions",
+		apiKey:   "aiapi-network-key",
+		model:    "deepseek-v4.1-flash",
+	}
+	gateway := loadChatGateway()
+	if gateway != want {
+		t.Fatalf("gateway for %s = %s %s, want AI API with its default model", gateway.system, gateway.endpoint, gateway.model)
+	}
+	testChat(t, gateway, "traceway devtesting-embedded")
+
+	t.Setenv("TRUSTEDROUTER_API_KEY", "trustedrouter-key")
+	if g := loadChatGateway(); g.system != "trustedrouter" {
+		t.Fatalf("system = %q, want the gateways listed before AI API to keep priority", g.system)
+	}
+}
+
 func TestMartLLMKeepsOldUberLLMKey(t *testing.T) {
 	clearChatEnv(t)
 	t.Setenv("UBERLLM_API_KEY", "old-key")
@@ -128,6 +149,9 @@ func testChat(t *testing.T, gateway chatGateway, wantTitle string) {
 		usage := `{"cost":0.00125}`
 		if gateway.system == "trustedrouter" {
 			usage = `{"cost_microdollars":1250,"total_cost_microdollars":1250}`
+		}
+		if gateway.system == "aiapi-network" {
+			usage = `{"cost_usd":0.00125}`
 		}
 		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":`+usage+`}`)
 	}))

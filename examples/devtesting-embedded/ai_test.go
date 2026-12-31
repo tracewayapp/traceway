@@ -91,10 +91,37 @@ func TestAIAPIGateway(t *testing.T) {
 	}
 	testChat(t, gateway, "", `{"cost_usd":0.00125}`)
 
+	t.Setenv("GMI_API_KEY", "gmi-key")
+	t.Setenv("GMI_MODEL", "gmi/custom")
+	if loadChatGateway() != gateway {
+		t.Fatal("configuring GMI Cloud should leave AI API's key, endpoint and model unchanged")
+	}
 	t.Setenv("AIAPI_NETWORK_MODEL", "deepseek-v4-pro")
 	want.model = "deepseek-v4-pro"
 	if loadChatGateway() != want {
 		t.Fatal("AIAPI_NETWORK_MODEL should override only AI API's model")
+	}
+}
+
+func TestGMICloudGateway(t *testing.T) {
+	clearChatEnv(t)
+	t.Setenv("GMI_API_KEY", "gmi-key")
+	want := chatGateway{
+		system:   "gmicloud",
+		endpoint: "https://api.gmi-serving.com/v1/chat/completions",
+		apiKey:   "gmi-key",
+		model:    "deepseek-ai/DeepSeek-V4.1-Flash",
+	}
+	gateway := loadChatGateway()
+	if gateway != want {
+		t.Fatal("expected GMI Cloud with its default model and test key")
+	}
+	testChat(t, gateway, "traceway devtesting-embedded", `{"cost":0.00125}`)
+
+	t.Setenv("GMI_MODEL", "gmi/custom")
+	want.model = "gmi/custom"
+	if loadChatGateway() != want {
+		t.Fatal("GMI_MODEL should override only GMI Cloud's model")
 	}
 }
 
@@ -147,7 +174,8 @@ func TestChatWithoutKey(t *testing.T) {
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "HOPSCOTCH_API_KEY") ||
 		!strings.Contains(w.Body.String(), "TRUSTEDROUTER_API_KEY") ||
-		!strings.Contains(w.Body.String(), "AIAPI_NETWORK_API_KEY") {
+		!strings.Contains(w.Body.String(), "AIAPI_NETWORK_API_KEY") ||
+		!strings.Contains(w.Body.String(), "GMI_API_KEY") {
 		t.Fatalf("missing key response = %d %s", w.Code, w.Body)
 	}
 }

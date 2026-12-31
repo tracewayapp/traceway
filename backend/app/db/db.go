@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/tracewayapp/traceway/backend/v2/app/config"
 	"github.com/tracewayapp/traceway/backend/v2/app/db/dbtrace"
@@ -21,6 +22,30 @@ var telemetryIsDuckDB bool
 
 // TelemetryIngestGate lets DuckDB retention pause bulk inserts, which hold it for reading.
 var TelemetryIngestGate sync.RWMutex
+
+// RLockTelemetryIngest waits for the ingest gate until ctx is cancelled.
+// sync.RWMutex.RLock itself cannot be interrupted.
+func RLockTelemetryIngest(ctx context.Context) error {
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if TelemetryIngestGate.TryRLock() {
+			if err := ctx.Err(); err != nil {
+				TelemetryIngestGate.RUnlock()
+				return err
+			}
+			return nil
+		}
+		timer := time.NewTimer(time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
 
 func IsSQLite() bool {
 	return Driver == lit.SQLite

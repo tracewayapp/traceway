@@ -51,20 +51,26 @@ func TelemetryTimeColumns() map[string]string {
 	return columns
 }
 
-func startSQLiteRetention(ctx context.Context, days int, source string) {
+func startSQLiteRetention(ctx context.Context, days int, source string) <-chan struct{} {
+	done := make(chan struct{})
 	if !db.IsSQLite() {
-		return
+		close(done)
+		return done
 	}
 	if db.IsDuckDBTelemetry() && db.TelemetryDB != nil {
-		ensureDuckDBSpansIndex(ctx)
+		_ = ensureDuckDBSpansIndex(ctx)
 	}
 	if days == 0 {
 		config.Logf("Telemetry retention disabled (%s=0)", source)
 		// Folding histogram minute rows into hour rows is not retention: without it every read of
 		// a long range merges minute rows for as long as the data is kept, which is forever here.
 		go func() {
+			defer close(done)
 			defer traceway.Recover()
 			compact := func() {
+				if ctx.Err() != nil {
+					return
+				}
 				traceway.RunTask(ctx, "retention.histograms", func(ctx context.Context) {
 					compactHistograms(ctx)
 					reclaimTelemetryDisk(ctx)
@@ -82,12 +88,13 @@ func startSQLiteRetention(ctx context.Context, days int, source string) {
 				}
 			}
 		}()
-		return
+		return done
 	}
 
 	config.Logf("Starting telemetry retention worker (TTL: %d days, interval: %s, via %s)", days, tickInterval, source)
 
 	go func() {
+		defer close(done)
 		defer traceway.Recover()
 
 		runSQLiteRetention(ctx, days)
@@ -103,6 +110,7 @@ func startSQLiteRetention(ctx context.Context, days int, source string) {
 			}
 		}
 	}()
+	return done
 }
 
 func runSQLiteRetention(ctx context.Context, days int) {
@@ -150,6 +158,9 @@ func pruneTelemetry(ctx context.Context, days int) {
 }
 
 func reclaimTelemetryDisk(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	if db.IsDuckDBTelemetry() {
 		if err := moveDuckDBMigrations(ctx); err != nil {
 			traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: %w", err))

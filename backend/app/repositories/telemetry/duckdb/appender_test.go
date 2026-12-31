@@ -5,7 +5,9 @@ package duckdb
 import (
 	"context"
 	"database/sql/driver"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/duckdb/duckdb-go/v2"
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
@@ -65,6 +67,30 @@ func TestAppenderKeepsRowsAroundARejectedOne(t *testing.T) {
 	}
 	if ids := probeIds(t, conn); ids != "first,last" {
 		t.Fatalf("rows around a rejected one must persist, got %q", ids)
+	}
+}
+
+func TestAppenderStopsWhenTheContextEndsDuringRetention(t *testing.T) {
+	conn := openAppenderTestTable(t)
+	db.TelemetryIngestGate.Lock()
+	defer db.TelemetryIngestGate.Unlock()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
+	defer cancel()
+	started := time.Now()
+	err := withAppenderColumns(ctx, "probe", []string{"id", "n"}, func(appender *duckdb.Appender) {
+		if err := appender.AppendRow("late", int64(1)); err != nil {
+			t.Errorf("append after a cancelled wait: %v", err)
+		}
+	})
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("append error %v, want the context deadline", err)
+	}
+	if waited := time.Since(started); waited > 2*time.Second {
+		t.Fatalf("append waited %s after the deadline", waited)
+	}
+	if ids := probeIds(t, conn); ids != "" {
+		t.Fatalf("cancelled append stored %q", ids)
 	}
 }
 

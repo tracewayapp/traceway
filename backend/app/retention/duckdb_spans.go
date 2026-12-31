@@ -27,7 +27,7 @@ type duckDBExecer interface {
 
 // pruneDuckDBSpans drops the index around the delete, because a DuckDB checkpoint
 // frees deleted rows only in tables without one.
-func pruneDuckDBSpans(ctx context.Context, cutoff string) error {
+func pruneDuckDBSpans(ctx context.Context, cutoff string) (err error) {
 	var stored, live, expired int64
 	var metadataAtEnd bool
 	// estimated_size still counts deleted rows.
@@ -51,6 +51,8 @@ func pruneDuckDBSpans(ctx context.Context, cutoff string) error {
 		return err
 	}
 	dead := max(stored-live, 0) + expired
+	// A failed rebuild is retried here even when this pass will not compact.
+	_ = ensureDuckDBSpansIndex(ctx)
 	// While the index exists, the metadata of dead rows does not move either and can hold the end of the file.
 	if !worthReclaiming(dead, live+dead-expired) && !(metadataAtEnd && dead > 0) {
 		if expired > 0 {
@@ -59,7 +61,7 @@ func pruneDuckDBSpans(ctx context.Context, cutoff string) error {
 			}
 		}
 		config.LogfContext(ctx, "Telemetry retention deleted %d expired spans. %d of %d stored spans are dead now, too few to free their space in this pass", expired, dead, live+dead-expired)
-		return nil
+		return ensureDuckDBSpansIndex(ctx)
 	}
 
 	// A checkpoint keeps the rows a running query can still see, and later ones do not
@@ -67,7 +69,10 @@ func pruneDuckDBSpans(ctx context.Context, cutoff string) error {
 	conn, release, err := holdTelemetryPool(ctx)
 	if err != nil {
 		config.LogfContext(ctx, "Telemetry retention could not free the space of %d expired spans, the next pass tries again: %v", dead, err)
-		return deleteOnly()
+		if err := deleteOnly(); err != nil {
+			return err
+		}
+		return ensureDuckDBSpansIndex(ctx)
 	}
 	defer release()
 	db.TelemetryIngestGate.Lock()
@@ -83,7 +88,9 @@ func pruneDuckDBSpans(ctx context.Context, cutoff string) error {
 		// pool, so the pool has to go first.
 		release()
 		db.ReleaseDuckDBSpans(removed)
-		ensureDuckDBSpansIndex(context.WithoutCancel(ctx))
+		if indexErr := ensureDuckDBSpansIndex(context.WithoutCancel(ctx)); err == nil {
+			err = indexErr
+		}
 	}()
 	if removed, err = deleteExpired(conn); err != nil {
 		return fmt.Errorf("delete: %w", err)
@@ -216,8 +223,11 @@ func worthReclaiming(dead, stored int64) bool {
 
 // ensureDuckDBSpansIndex also runs at startup, in case the process died between the
 // drop and the rebuild.
-func ensureDuckDBSpansIndex(ctx context.Context) {
+func ensureDuckDBSpansIndex(ctx context.Context) error {
 	if _, err := db.TelemetryDB.ExecContext(ctx, createSpansIndex); err != nil {
-		traceway.CaptureExceptionContext(ctx, fmt.Errorf("retention: create index on telemetry.%s failed: %w", shared.SpansTable, err))
+		err = fmt.Errorf("retention: create index on telemetry.%s failed: %w", shared.SpansTable, err)
+		traceway.CaptureExceptionContext(ctx, err)
+		return err
 	}
+	return nil
 }

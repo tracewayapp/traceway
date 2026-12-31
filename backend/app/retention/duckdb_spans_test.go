@@ -32,6 +32,7 @@ func openDuckDBWithLimit(t *testing.T, memoryLimit string) (telemetryPath string
 	dir := t.TempDir()
 	wasDuckDB := db.IsDuckDBTelemetry()
 	prevConfig, prevDB, prevTelDB, prevDriver, prevConnector := config.Config, db.DB, db.TelemetryDB, db.Driver, db.DuckDBConnector
+	restoreBudget := db.HoldIndexBudget()
 	config.Config = &config.Cfg{DBType: "sqlite", SQLitePath: filepath.Join(dir, "traceway.db"), DuckDBMemoryLimit: memoryLimit}
 	if err := db.Init(); err != nil {
 		t.Fatalf("db.Init: %v", err)
@@ -42,6 +43,7 @@ func openDuckDBWithLimit(t *testing.T, memoryLimit string) (telemetryPath string
 		mainDB.Close()
 		db.SetDuckDBTelemetry(wasDuckDB)
 		config.Config, db.DB, db.TelemetryDB, db.Driver, db.DuckDBConnector = prevConfig, prevDB, prevTelDB, prevDriver, prevConnector
+		restoreBudget()
 	})
 	models.Init(db.Driver)
 	if err := migrations.Run("sqlite"); err != nil {
@@ -499,7 +501,27 @@ func TestDuckDBRetention_RestoresAMissingIndexAtStartup(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	startSQLiteRetention(ctx, 0, "test")
+	done := startSQLiteRetention(ctx, 0, "test")
+	assertSpansIndex(t)
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("startup retention pass did not finish before the fixture closed")
+	}
+}
+
+func TestDuckDBRetention_RebuildsAMissingIndexOnASmallPass(t *testing.T) {
+	openDuckDBLikeTheServer(t)
+	storeSpans(t, 100, 2)
+	storeSpans(t, 10, 0)
+	if _, err := db.TelemetryDB.Exec(dropSpansIndex); err != nil {
+		t.Fatal(err)
+	}
+	runSQLiteRetention(context.Background(), 1)
+	if n := spanCount(t); n != 10 {
+		t.Errorf("%d spans left, want 10", n)
+	}
 	assertSpansIndex(t)
 }
 

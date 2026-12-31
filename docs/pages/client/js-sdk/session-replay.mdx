@@ -5,11 +5,14 @@ description: "Look up browser replay defaults, masking options and recording beh
 
 # Session Replay
 
-This page is the reference for replay in the browser SDK. To set it up step by step, follow [Configure Session Capture](/client/js-sdk/session-capture).
+The browser SDK uses rrweb to record changes to the page. By default, the recording stays in memory until a trigger or capture requests it. For setup instructions, see [Configure Session Capture](/client/js-sdk/session-capture).
 
-The browser SDK records the page's DOM with rrweb. Replay is buffered on the device by default. Accepted errors upload up to 10 minutes of buffered breadcrumbs; the built-in exception trigger also requests a replay clip of the last 30 seconds, with a 5-second cooldown and at most 20 clips per session. A clip is made of whole segments, the ones that ended in the last 30 seconds and the one in progress, so it can reach back up to 60 seconds. An error inside the cooldown or past the limit still uploads its breadcrumbs, without a clip. The session page can show the surrounding uploaded segments and breadcrumbs.
+When the SDK accepts an error, it sends up to 10 minutes of buffered breadcrumbs. The built-in exception trigger also requests the last 30 seconds of replay.
 
-rrweb is loaded the first time replay starts, so with a bundler a page whose replay is off never downloads or runs it. A failure inside the recorder is contained: the page's own calls go on as they would without it.
+- **Why a clip can be longer.** The SDK sends whole segments that ended in those 30 seconds, plus the segment in progress. With the default segment length, you may see up to a minute of replay.
+- **Why a clip can be missing.** The trigger waits five seconds between clips and allows up to 20 per session. Errors during the cooldown or past the limit still send their breadcrumbs.
+
+Open the session to see other uploaded segments and breadcrumbs. In a bundled app, the SDK loads rrweb only when recording starts.
 
 ## Options
 
@@ -56,24 +59,24 @@ init({
 });
 ```
 
-`replay.sessionSampleRate` is the share of sessions whose replay may stream; the others stay in `buffer` mode, so they still provide error clips. Whatever sets the mode, `sessionRecording: false` wins. Replay is uploaded to Traceway's recordings endpoint, not over OTLP, so a [standalone setup](/client/js-sdk/initialization#standalone-without-a-traceway-server) has no replay.
+`replay.sessionSampleRate` sets the share of sessions eligible to stream. The others stay in `buffer` mode and can still supply an error clip. Set `sessionRecording: false` in your app to prevent recording altogether. [Standalone setups](/client/js-sdk/initialization#standalone-without-a-traceway-server) have no replay because it requires Traceway's recordings endpoint.
 
-Sessions are recorded even when replay is buffered or disabled, unless `sessions: false` is set. A session belongs to one tab and can continue across page loads. It ends after 15 minutes without activity or 60 minutes in total; subsequent activity opens another session.
+Sessions work independently of replay. A session belongs to one tab and can continue across page loads. After 15 minutes of inactivity or 60 minutes in total, the next activity starts another session. Set `sessions: false` to disable session reporting.
 
 ## Remote control
 
-[Data Collection rules](/learn/remote-config/setup) can switch replay between `off`, `buffer`, and `stream`, set session sampling and `replay.images`, and start targeted captures. Turning replay off discards its buffered and queued segments. Cancelling a capture removes its streaming override at the next successful poll; another capture or rule can still keep replay streaming.
+Use [Data Collection rules](/learn/remote-config/setup) to change the mode, sampling rate or image policy. A targeted capture can also start streaming. Cancelling it removes that override at the next successful poll. Other rules or captures can keep the stream going.
 
-The default replay buffer holds completed segments within an 8 MiB estimate and a ten-minute age window. The active segment is separate. Replay stays in memory and does not survive a full page navigation. A lookback can only include data the device actually retained. Session sampling controls continuous streaming; unsampled sessions can still provide a buffered error clip.
+The default buffer keeps up to ten minutes of completed segments, with an estimated size limit of 8 MiB. The active segment is separate. A full page load clears the in-memory buffer. Turning replay off also discards segments queued for upload.
 
 ## Privacy
 
-Mark the parts of the page the replay must not show with a class in your markup; no code is needed. Masking happens in the browser, before anything is uploaded.
+Add a class to the element before it appears on the page. The SDK masks content in the browser before upload.
 
-| Class            | What the replay shows                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `traceway-mask`  | The element and its layout. Text inside it is recorded with every character except whitespace replaced by `*`, and so are the values of its attributes that carry text (`title`, `alt`, `aria-*`, `data-*`, `placeholder`, `label`, `href`, `value`, the label of an `<input type="submit">`) and what is typed into its fields, even with `maskAllInputs` off. `img`, `picture`, `video`, `canvas` and `svg` elements inside it, or carrying the class themselves, are recorded as empty boxes of their size, without their source URL or content; `src`, `srcset` and `poster` attributes are left out, and pictures in a `style` attribute (`background-image: url(…)`) become `none` |
-| `traceway-blank` | An empty box of the element's size. Nothing inside it is recorded: no text, no images, no input values or input events                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| Class | What the replay shows |
+| --- | --- |
+| `traceway-mask` | The layout with text and input values replaced by `*`. Whitespace stays visible. Images, video, canvas and SVG elements appear as empty boxes. |
+| `traceway-blank` | An empty box the size of the element. The recorder skips everything inside it, including input events. |
 
 ```html
 <p class="traceway-mask">Card ending 4242, Alice Smith</p>
@@ -82,31 +85,47 @@ Mark the parts of the page the replay must not show with a class in your markup;
 <div class="traceway-blank"><canvas id="signature"></canvas></div>
 ```
 
-In React, the attribute is `className="traceway-mask"`.
+In React, use `className="traceway-mask"`.
 
-A masked iframe’s inline document (`srcdoc`) is omitted from snapshots and updates. The mask reaches into shadow roots and same-origin iframes inside it, also for text they render or change after recording started. What it does not hide, so keep it inside `traceway-blank` when it is private: pictures that a stylesheet sets (a class with `background-image`), which the replay loads by their URL, and the content an element had before it was given the class while recording, until the next full snapshot (every 30 seconds). Masked `data-*` and `aria-*` values can change how the masked area looks in the replay when the page's CSS selects on them.
+**Use `traceway-blank` for private background images.** A text mask strips image URLs from inline styles, but the replay can still load images set in a stylesheet. Adding a mask after content appears can leave the earlier content visible until the next full snapshot. A mask cannot change a recording already sent.
 
-rrweb's own classes keep working next to them: `rr-mask` masks text like `traceway-mask` but leaves images as they are, `rr-block` records an empty box like `traceway-blank`, and `rr-ignore` stops recording an input's events.
+**What a text mask covers**
 
-The values of form inputs are masked by default (`replay.maskAllInputs: true`). With it on, the value of every `input`, `textarea` and `select` is recorded as `*`; with it off, only passwords are. A field that must stay hidden even then belongs inside `traceway-mask` or `traceway-blank`. `collection.replay.maskAllInputs` or a rule can change it, except that `maskAllInputs: true` in the app's own `collection` is a floor no rule lowers; applying a change restarts rrweb and discards incompatible buffered or queued replay. Already-sent requests cannot be recalled. Set `sessionRecording: false` in the application when replay must never run.
+- Text inside shadow roots and same-origin iframes, including later updates. The SDK omits a masked iframe's `srcdoc`.
+- Text in `title`, `alt`, `aria-*`, `data-*`, `placeholder`, `label`, `href` and `value`, including submit button labels. CSS selectors that rely on the original values may style masked elements differently.
+- Media inside the element or carrying the class itself, including `img` and `picture`. The SDK removes `src`, `srcset` and `poster` and replaces inline background images with `none`.
+
+The recorder also honors rrweb's classes. `rr-mask` hides text but keeps images, `rr-block` shows an empty box and `rr-ignore` skips input events.
+
+**Form inputs**
+
+By default, the recorder masks values in `input`, `textarea` and `select` elements. If you set `collection.replay.maskAllInputs: false`, passwords and fields inside `traceway-mask` or `traceway-blank` still stay hidden.
+
+You can also change `maskAllInputs` in a rule unless the app explicitly sets it to `true`. A change restarts the recorder and discards incompatible buffered and queued replay.
 
 ## Replay images
 
-`replay.images` (set it in `collection.replay` or with a rule's **Replay images** select) decides what the replay shows of pictures outside a mask:
+Set `collection.replay.images` in the app or choose **Replay images** in a Data Collection rule. A rule overrides the local collection setting. The `replayImages` option passed to `init()` sets the most permissive policy the rule can use (default `"always"`).
 
-| Value              | What the replay shows                                                                                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `"off"`            | Every `img`, `picture`, SVG `image` and `<input type="image">` as an empty box of its size, without its URL                                                                                        |
-| `"wifi"` (default) | The pictures, loaded from their URLs when the replay plays; no pixels are uploaded                                                                                                                 |
-| `"always"`         | The same, plus a small copy of each picture the page may read (its own origin, or another one that serves it with CORS) in the recording, so the replay shows it even when the URL no longer works. A picture from another origin is requested a second time, with CORS, to be copied |
+| Policy | What the browser records |
+| --- | --- |
+| `"off"` | An empty box in place of each `img`, `picture`, SVG `image` and `<input type="image">` |
+| `"wifi"` (default) | Image URLs only, on any connection. The replay player loads the images from those URLs. |
+| `"always"` | URLs plus small copies of loaded `<img>` elements when the browser can read them |
 
-The recorder removes the `data:` images a page supplies itself from source attributes, source sets and stylesheets under every policy: they are pixels no policy allowed. An `<img>` whose `data:` source was removed keeps its box size, so the layout does not shift. Small vector icons are the exception: a `data:image/svg+xml` value of at most 4,096 characters (a checkbox tick, a close button, a select arrow) is kept under every policy.
+**For sensitive content, use a [privacy mask](#privacy).** The image policy leaves `video` and `canvas` elements alone. External background URLs remain in CSS. The recorder strips page-supplied `data:` images from sources, source sets and stylesheets under every policy, except for `data:image/svg+xml` icons up to 4,096 characters long.
 
-With `"always"` a loaded `<img>` is drawn at its displayed size: a picture with transparency as PNG at most 192 px on the longest side (never JPEG, which would replay its transparent pixels as black), any other as JPEG at quality 0.45 at most 384 px. One larger than 48 KiB is tried once at half the size and otherwise left as a URL. Copies go into full snapshots only: the one that starts each replay segment (every 30 s by default), and the one taken when a session opens again or a hidden page comes back. A picture the page adds or changes later keeps its URL until the next snapshot. The SDK keeps up to 128 pictures for the next snapshots (the one used longest ago makes room), adds at most 4 MiB of them to a session's recording, and spends at most 16 ms on them per snapshot; what is left is added at the next snapshot. Where the browser allows it (a Worker with `OffscreenCanvas` and `createImageBitmap`), the scaling and encoding run in a Worker of the SDK's own, which also gzips the replay segments; a page whose Content-Security-Policy does not allow `blob:` workers does that work on the main thread. rrweb itself records on the main thread. Pictures of other origins that the browser does not let the page read stay URL references: the SDK never changes the page's own `<img>` elements.
+**Why an image may still use its URL with `"always"`**
 
-The browser has no network type check: `"wifi"` behaves like the mobile SDKs on a metered network. The `replayImages` option of `init()` is the ceiling (`"always"` by default): a rule's value replaces the one in `collection`, and the lower of it and `replayImages` applies. `"off"` leaves `video` and `canvas` elements alone; mask those. A change of `replay.images` restarts rrweb and discards the buffered replay recorded with the old value. Session events carry `traceway.replay.images` and `traceway.replay.image_bytes`.
+- **Timing.** The recorder adds copies to full snapshots. It takes one at the start of each segment (every 30 seconds by default) and when recording resumes. An image added later keeps its URL until the next snapshot.
+- **Access.** If the page cannot read an image from another origin, the SDK can request a separate copy with CORS. If the server refuses, the replay keeps the URL. The SDK leaves the page's own `<img>` unchanged.
+- **Image size.** The SDK copies at the displayed size, up to 384 px on the longest side for JPEG (quality 0.45) or 192 px for a transparent PNG. If a copy exceeds 48 KiB, it tries once at half size.
+- **Segment size.** A segment can include 128 KiB of copies, counting repeated images. If it would exceed the limit, the segment keeps only the URLs. An earlier clip already queued for upload keeps its copies. The next segment gets a fresh allowance.
+- **Session size.** The SDK allows up to 4 MiB of image copies per session. It caches up to 128 images and budgets 16 ms per recorder event. Images that need more processing can wait until the next snapshot.
 
-A replay segment allows up to 128 KiB of embedded copies, counting each occurrence of a base64 image URL in its snapshot. On overflow, the segment loses the SDK's copies only: its pictures stay URL references (`src`, `srcset`, `poster`, SVG `href`), so it replays exactly as `"wifi"` records it, and `"always"` never shows fewer pictures than `"wifi"`. External background URLs stay in the page’s CSS. A partial clip already queued for an earlier exception keeps the pictures it held at the time. The next segment gets a fresh allowance.
+When the browser supports `OffscreenCanvas` and `createImageBitmap` in a Web Worker, the SDK can scale and encode images there. A Content Security Policy that blocks `blob:` workers moves the work to the main thread, where rrweb also records changes.
+
+Changing `replay.images` restarts the recorder and discards buffered replay. Session events report the effective policy in `traceway.replay.images` and the number of bytes of image copies in `traceway.replay.image_bytes`.
 
 ## Breadcrumbs
 

@@ -8,81 +8,71 @@ import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 <SetupSkillBanner args="track ai use" note="It finds your model calls and instruments them, or walks you through the OpenRouter setting on this page, and checks that AI traces arrive." />
 
-Send AI traces from [OpenRouter](https://openrouter.ai) to Traceway with zero code changes. OpenRouter's built-in observability feature exports OTLP traces for every LLM call, giving you full visibility into costs, token usage, latency, and conversations.
+Use [OpenRouter Broadcast](https://openrouter.ai/docs/guides/features/broadcast) to send model calls to Traceway without adding an SDK to your app.
 
 ## How It Works
 
-1. **OpenRouter routes your AI calls** to the best model provider (OpenAI, Anthropic, Google, etc.)
-2. **Observability broadcasts traces**: OpenRouter sends an OTLP span for each completion with `gen_ai.*` attributes
-3. **Traceway captures and stores**: Model, tokens, costs, duration, and conversation content appear in your AI Traces dashboard
-
-No SDK or code changes are needed. OpenRouter handles the instrumentation automatically.
+After a request completes, OpenRouter sends an OpenTelemetry trace to your backend project. **AI Traces** shows the reported model, tokens, cost and duration. You can also inspect prompts and completions if you enable content sharing.
 
 ## Setup
 
 ### 1. Get Your Traceway Project Token
 
-AI Tracing works with any backend or OpenTelemetry project in Traceway. If you don't have a project yet, create a new one and select **OpenTelemetry** as the framework. This gives you a project token you can use for the OpenRouter integration.
-
-In your Traceway dashboard, go to **Connection** and copy your project token.
+In Traceway, open a backend project and copy its project token from **Connection > Manual**. If you're creating a project, choose **OpenTelemetry** as the framework.
 
 ### 2. Configure OpenRouter Observability
 
-1. Go to [OpenRouter Settings → Observability](https://openrouter.ai/settings/observability)
-2. Enable **Broadcast**
-3. Click **Add Destination** next to **OpenTelemetry Collector**
-4. Fill in the connection details:
+In [OpenRouter Settings > Observability](https://openrouter.ai/settings/observability), enable **Broadcast**. Choose **Add Destination** for [OpenTelemetry Collector](https://openrouter.ai/docs/guides/features/broadcast/otel-collector). If you use an organization account, an OpenRouter admin must do this.
 
 | Field | Value |
 |-------|-------|
-| **Name** | `Traceway` (or any label) |
+| **Name** | `Traceway` or another label |
 | **Endpoint** | `https://cloud.tracewayapp.com/api/otel/v1/traces` |
 | **Headers** | `{"Authorization": "Bearer YOUR_PROJECT_TOKEN"}` |
 
-Replace `YOUR_PROJECT_TOKEN` with your actual project token. If you're self-hosting, replace the endpoint with your instance URL.
+Replace `YOUR_PROJECT_TOKEN` with the project token. For a [self-hosted instance](#self-hosted-setup), replace only the host and keep `/api/otel/v1/traces`. You can leave **Send OTLP metrics** off for AI Tracing.
 
-5. Click **Test Connection** to verify. OpenRouter only saves the destination if the test passes.
-6. Click **Add** to save
+Check [Privacy Mode](#privacy-mode) before sending any customer data. Select **Test Connection**, then **Add** to save the destination.
 
 ### 3. Verify in Traceway
 
-Make an API request through OpenRouter, then open your Traceway dashboard and navigate to **AI Traces**. The call appears within a few seconds.
+Send a test request through OpenRouter. In the same Traceway project, open **AI Traces > Traces**. Select the trace name and then the call to verify the reported usage.
 
 ## Configuration Options
 
-OpenRouter provides several configuration options for the observability destination:
+These settings control which calls reach Traceway and what each trace contains.
 
 ### Privacy Mode
 
-When enabled, OpenRouter excludes prompt and completion content from traces. Only metadata (model, tokens, cost, duration) is sent. Enable this if you don't want conversation data stored in Traceway.
+**Privacy Mode** removes request messages and model output. Usage, cost, duration and other metadata can still be sent. Check custom metadata and request parameters such as `stop` for sensitive text.
 
 ### Sampling Rate
 
-Controls what percentage of traces are sent to Traceway. Set to `1` (100%) to capture every call, or lower it to reduce volume. Default is `1`.
+Set the rate to `1` to send all matching calls. A lower rate reduces volume. The call counts and costs in Traceway then cover only the sampled calls.
 
 ### API Key Filter
 
-Optionally filter traces to only include calls made with specific API keys. Useful if you have multiple environments sharing the same OpenRouter organization.
+Restrict the destination to specific API keys if, for example, staging and production share an OpenRouter workspace.
 
 ### End-User and Conversation Attribution
 
-Two request-level fields unlock Traceway's Conversations and Users analytics. Pass them on every chat completion request:
+Include a stable customer ID and a chat ID on each request to use **AI Traces > Users** and **AI Traces > Conversations**.
 
 ```json
 {
   "model": "anthropic/claude-sonnet-5",
-  "messages": [...],
+  "messages": [{ "role": "user", "content": "Where is my order?" }],
   "user": "account-8a41",
   "session_id": "thread-129af3"
 }
 ```
 
-- **`user`** (up to 128 characters) identifies the end user of your product and becomes the `user.id` on the trace. Use a stable customer identifier: your internal account id, a tenant id, or an email. Do not pass session ids or random values here; the same user must carry the same value across all their conversations, or the per-user medians on the Users page become meaningless. If you leave it out, calls attribute to your OpenRouter account itself, which makes every customer look like one user. If PII must stay out of telemetry, use an internal id or a hash.
-- **`session_id`** (up to 256 characters, also accepted as the `x-session-id` header) groups requests into one conversation on the Conversations page. Use your chat/thread id, stable for the life of the conversation.
+- **`user`** (up to 128 characters) becomes `user.id`. Reuse an internal customer ID across chats so you can compare returning users.
+- **`session_id`** (up to 256 characters) becomes `session.id`. Use a different ID for each chat and keep it stable across turns. You can also use the `x-session-id` header.
 
 ## What Gets Captured
 
-Every OpenRouter completion generates a trace with:
+These are examples of the attributes Traceway reads when OpenRouter includes them.
 
 | Field | Source Attribute | Example |
 |-------|-----------------|---------|
@@ -99,22 +89,22 @@ Every OpenRouter completion generates a trace with:
 | Finish Reason | `gen_ai.response.finish_reason` | `stop` |
 | Prompt | `gen_ai.prompt` | Full messages JSON |
 | Completion | `gen_ai.completion` | Full response JSON |
-| User ID | `user.id` | The `user` field from your request; falls back to your OpenRouter account id |
+| User ID | `user.id` | `account-8a41` from `user` |
 | Conversation | `session.id` | The `session_id` field from your request |
 | Trace Name | Span name | Set it with `trace_name` inside the request's `trace` object |
 | Temperature | `gen_ai.request.temperature` | `0.7` |
 
-Any other key you pass in the request's `trace` object arrives as a `trace.metadata.*` span attribute and shows up in the metadata list on the call detail page.
+You can send additional metadata in the request's `trace` object. Check the call's attributes for the exported `trace.metadata.*` values.
 
 ## Self-Hosted Setup
 
-If you're running Traceway on your own infrastructure, use your instance URL as the endpoint:
+Use the full traces URL on your server. OpenRouter must be able to reach it over HTTPS.
 
 ```
 https://traceway.mycompany.com/api/otel/v1/traces
 ```
 
-The rest of the configuration is identical: project token in the Authorization header, same format.
+Use the project token from that instance in the same `Authorization` header.
 
 ## Next Steps
 

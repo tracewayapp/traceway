@@ -80,13 +80,13 @@ Video mode without `TracewayVideo.register()`, or on Linux and Windows, which ha
 
 <ReplayBuffer />
 
-A wireframe frame is taken only when the screen changed, so 150 frames at 5 a second cover at least 30 seconds: an error clip holds the whole 30 seconds. Video takes a frame every `1/fps` seconds whatever happens, so the default 150 frames at 5 a second are exactly the last 30 seconds. Streamed segments last 80% of the ring, at most 10 seconds: 10 seconds with the defaults.
+The default buffer holds 150 frames. At 5 frames per second, that covers at least 30 seconds of wireframe replay. Video records at a fixed rate even on a still screen, so the same buffer holds 30 seconds of video. Streamed segments cover 80% of the buffer, up to 10 seconds.
 
-**How often a wireframe frame is taken.**
+**How often the SDK records a wireframe**
 
 <CapturePacing />
 
-In Flutter, a scroll coming to rest, a route change and a pause in typing (300 ms) get a capture as soon as the time on the UI isolate allows, whatever the backoff, so the replay shows where the scroll stopped, the new route and the typed text. Video mode does not follow these rules: it takes a frame every `1/fps` seconds.
+A route change, the end of a scroll or a 300 ms pause in typing prompts a capture as soon as the frame rate and UI budget allow. Video mode records a frame every `1/fps` seconds.
 
 ## Step 2: Hide private content
 
@@ -140,7 +140,7 @@ ListTile(key: const ValueKey('traceway-blank'), title: Text(account.iban))
 
 <ImagePolicy />
 
-The ceiling in the app:
+To restrict image copies to unmetered connections, set the limit in the app.
 
 ```dart
 TracewayOptions(
@@ -149,16 +149,20 @@ TracewayOptions(
 )
 ```
 
-What a Flutter wireframe shows of an image (`Image`, `RawImage`, `FadeInImage`, the child of `Ink.image`):
+For `Image`, `RawImage`, `FadeInImage` and the child of `Ink.image`, the replay depends on both the policy and the connection.
 
-| Effective policy | Network                     | The image in the replay                                                                                                                                                                         |
-| ---------------- | --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `off`            | any                         | a grey placeholder; no URL, no pixels                                                                                                                                                           |
-| `wifi`           | metered or unknown          | a network image (`Image.network`, `NetworkImage`, also inside `ResizeImage`) is its URL, which the browser fetches when the replay plays; any other image is a placeholder. Nothing is uploaded |
-| `wifi`           | unmetered (Wi‑Fi, Ethernet) | a small picture of its pixels, for network, asset, memory and file images alike                                                                                                                 |
-| `always`         | any                         | the same small picture                                                                                                                                                                          |
+| Effective policy | Network | What appears in replay |
+| --- | --- | --- |
+| `off` | Any | A placeholder without the image URL or pixels |
+| `wifi` | Metered or unknown | For network images, the player loads the original URL. Other images appear as placeholders. |
+| `wifi` | Unmetered | A small copy of each network, asset, memory or file image |
+| `always` | Any | A small copy, as on an unmetered connection |
 
-**What Wi‑Fi only means in Flutter.** Flutter has no API for the network type, so the SDK guesses from the network interfaces that are up (`wlan*` and `eth*` on Android, `en0` on iOS, Wi‑Fi and Ethernet on desktop), and treats the network as metered until it knows. The guess reads the interfaces' names only: it takes a phone's shared hotspot for Wi‑Fi, and any `wlan*` interface with an address. The policy covers pictures only. When the app knows better, it answers itself with `isUnmeteredNetwork`, for example from `connectivity_plus`:
+Network images include `Image.network` and `NetworkImage`, even when wrapped in `ResizeImage`.
+
+**Wi-Fi only in Flutter.** By default, the SDK estimates whether a connection is unmetered from active network interfaces (`wlan*` and `eth*` on Android, `en0` on iOS, Wi-Fi and Ethernet on desktop). It treats an unknown connection as metered. A phone hotspot can look like Wi-Fi.
+
+If your app has better information, supply `isUnmeteredNetwork`. This example uses `connectivity_plus`.
 
 ```dart
 TracewayOptions(
@@ -168,17 +172,16 @@ TracewayOptions(
 )
 ```
 
-The size limits, the same on Flutter, Android and iOS:
+**Image size and storage limits**
 
 <ImageLimits />
 
-What is different in Flutter:
+**Which Flutter images appear in replay**
 
-- The picture is drawn from the image's decoded pixels on the raster thread and encoded in a background isolate: the part its `fit` and `alignment` show, tint and mirroring included. Until it is ready, the image shows its URL or the placeholder.
-- A `DecorationImage` (a `BoxDecoration` image, `CircleAvatar.backgroundImage`) keeps its URL or the placeholder: its pixels are not inlined. An animated image (a GIF) is not recorded frame by frame.
-- `off` applies as soon as the setting arrives: the frames held are dropped and the screen is taken again.
-- A video records the screen's pixels, images included, whatever the policy: hide an image there with `TracewayMask`.
-- With `debug: true` the console says when a picture was left out for its size or the session's budget.
+- Flutter draws the visible part of each image on the raster thread, preserving `fit`, `alignment`, tint and mirroring. A background isolate encodes it.
+- A `DecorationImage`, such as `CircleAvatar.backgroundImage`, keeps its URL or a placeholder. After the first three frames of an animated image, replay uses the URL or a placeholder until the animation stops.
+- With `debug: true`, the console explains when an image exceeds the size or session limit.
+- **Video includes images regardless of the wireframe setting.** Use `TracewayMask` to hide private images in both modes.
 
 ## Step 4: Choose which sessions upload replay
 

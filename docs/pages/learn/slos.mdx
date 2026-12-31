@@ -126,7 +126,9 @@ The session kind counts the sessions an SDK reports. The 2.x browser SDK, the Fl
 
 The span kind is the general one. A queue consumer, an outbound call to a payment provider, or a GraphQL resolver can each carry their own SLO as long as the spans carry an attribute that identifies them. Endpoints and tasks are promoted from spans, so a span SLO covers them too.
 
-For point metrics, the metric kind is a timeslice SLI: every slice of the window is one unit, which is what Datadog and Elastic call time slice or timeslices budgeting. A slice without any sample is ignored by default. Turn on **Slices without data count as bad** for a metric whose absence means the thing it measures is gone, such as a heartbeat. Empty slices count only from the moment the SLO was saved, or its indicator last changed. The backfill of older history never turns the time before the metric existed, or past its retention, into bad slices. Like a newly saved SLO, **Preview last 24h** does not count empty slices as bad.
+For a point metric, each time slice counts once. By default, Traceway skips slices with no samples. If a missing sample signals a failure, as with a heartbeat, turn on **Slices without data count as bad**.
+
+This setting applies from the time you save the SLO or last change its indicator. **Preview last 24h** and the backfill of earlier history skip empty slices. That keeps time before the metric existed or beyond its retention period out of your error budget.
 
 Endpoint latency indicators leave streaming endpoints out, since a connection lifetime is not a response time. They also ignore the status code, so a fast 500 counts as good; pair a latency SLO with an availability one.
 
@@ -206,12 +208,12 @@ Changing the target or the window applies at once and keeps the history, since b
 
 ## Burn-rate alerting
 
-Two [alert rule](/learn/alerts) types read the SLO:
+You can set up two [alert rules](/learn/alerts) for an SLO.
 
-- **SLO Burn Rate** fires when the budget burns faster than a threshold over both a long and a short window. The short window stops a burn that already ended from paging, the long window stops a one-minute blip from paging. It sends a recovery notice once either window drops below the threshold, so the alert ends soon after the burn stops.
-- **SLO Budget Consumed** fires when a share of the window's budget or more is gone, and sends a recovery notice when the budget climbs back above the line.
+- **[SLO Burn Rate](/learn/alerts#slo-burn-rate)** fires when both the short and long windows reach or exceed the threshold. It recovers when either rate drops below it.
+- **[SLO Budget Consumed](/learn/alerts#slo-budget-consumed)** fires when you use at least the configured share of your error budget. It recovers when the share drops below that threshold or the window runs out of data.
 
-The presets follow the Google SRE workbook:
+The burn-rate presets follow the Google SRE workbook.
 
 | Preset | Windows | Threshold | When it fires |
 |--------|---------|-----------|---------------|
@@ -325,11 +327,21 @@ The MCP tools are `list_slos`, `get_slo`, `get_slo_series` and `preview_slo` on 
 
 ## How history is computed
 
-A background worker computes the indicator into buckets of one minute (or the metric slice length) and stores them next to the telemetry, so the SLI, the budget and the burn rates are sums over buckets rather than scans of raw data. Every poll recomputes the last ten minutes, so data that arrives a little late still lands in its bucket, and backfills older history in chunks until the whole window is covered. A new 90-day SLO fills over a few minutes; the SLO's page says how much of the range the history covers while it does. All SLOs share one five-second backfill budget per poll, so adding many at once never delays the refresh of the others.
+Traceway stores good and total counts in one-minute buckets, or in the configured time slices for metric SLOs. It uses those counts for the SLI, error budget and burn rates.
 
-Data that arrives late is picked up too. Every 15 minutes, at a moment that differs per SLO so they never all run together, the worker recomputes the last hour and a quarter, which catches requests longer than ten minutes (a span is counted at its start but exported at its end) and batches an exporter retried after an outage. Sessions and task runs are counted at their start but turn bad when their exception arrives, so their buckets stay open longer: every 15 minutes the worker recomputes about the last two and a half hours of a session SLO and the last six and a half hours of a task SLO. A crash that is uploaded on the next app launch is caught too: once a day the worker recomputes the last three days of every session SLO, so a crash counts when the app is opened again within two days, and usually up to three.
+For a new SLO, Traceway fills in older history in chunks. The SLO page shows how much of the window is covered. All SLOs share a five-second backfill budget per poll, so a long window or several new SLOs can take multiple polls.
 
-If the backend was down, the first poll after it recomputes the last 24 hours, and the rest of the gap is filled from the raw telemetry within the same backfill budget.
+Late data can change earlier results. For example, a span counts when it starts but may only arrive when the request finishes. A mobile crash may arrive the next time the app opens.
+
+| When Traceway checks | History it recomputes |
+|---|---|
+| Every poll | Last 10 minutes |
+| Every 15 minutes | Last 75 minutes for most SLOs, 2 hours 25 minutes for sessions and 6 hours 25 minutes for tasks |
+| Once a day | Last 72 hours for sessions, to include crashes reported on a later launch |
+
+The 15-minute and daily checks run at different times for different objectives.
+
+After downtime, the worker catches up on the most recent 24 hours first. It fills any older gap from the available telemetry within the same backfill budget.
 
 Buckets are kept for 120 days whatever the raw telemetry retention is. On SQLite and DuckDB the raw retention defaults to 30 days (`SQLITE_RETENTION_DAYS`, `DUCKDB_RETENTION_DAYS`), so a 90-day window backfills only what is still retained, and buckets already computed survive the pruning of the raw rows. On ClickHouse, metric indicators backfill from the 1-minute rollups, which keep 30 days. The last value aggregation reads the raw points instead, which keep 7 days.
 

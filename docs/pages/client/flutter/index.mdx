@@ -10,15 +10,15 @@ import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 <SetupSkillBanner note="It adds the Traceway Flutter SDK and the symbol upload for release builds, and checks that data arrives." />
 
-Integrate Traceway into your Flutter application with the [`traceway`](https://pub.dev/packages/traceway) package. The SDK is built on the standard OpenTelemetry SDK for Dart ([`dartastic_opentelemetry`](https://pub.dev/packages/dartastic_opentelemetry)): exceptions, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Android SDK](/client/android) and the [iOS SDK](/client/ios). Session replay records the widget tree as a wireframe that the dashboard plays with its rrweb player, or, with the [`traceway_video`](#video-flutter-only) add-on, the screen as video.
+Use the [`traceway`](https://pub.dev/packages/traceway) package to capture errors, logs, network requests and performance metrics in your Flutter app. Session replay shows the widget tree as a wireframe. The optional [`traceway_video` add-on](#video-flutter-only) records video on Android, iOS and macOS.
 
-These pages describe version 2.3.0. It needs a Traceway server that accepts Flutter projects on its OTLP and OpAMP endpoints, as Traceway Cloud does; on an older self-hosted server stay on `traceway: ^1.0.9` (see [Migrating from 1.x](#migrating-from-1x)).
+This guide covers SDK 2.3.0. To use it with Traceway, choose Traceway Cloud or a self-hosted server that accepts OTLP and [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for Flutter projects. If your server is older, keep `traceway: ^1.0.9` until you can upgrade it. See [Migrating from 1.x](#migrating-from-1x).
 
 ## Features
 
 - Flutter framework errors, platform dispatcher errors and uncaught async errors, with full Dart stack traces, symbolicated on the server for obfuscated builds
-- OpenTelemetry inside: every record is a log record or span of the OpenTelemetry SDK for Dart and leaves as OTLP/HTTP
-- A ring buffer on the device: logs, requests, navigation, taps and custom events are uploaded only when something goes wrong
+- Logs, spans and metrics sent over OTLP/HTTP using [OpenTelemetry for Dart](https://pub.dev/packages/dartastic_opentelemetry)
+- A local buffer for recent logs, requests, navigation, taps and custom events. By default, an error triggers an upload. You can also request a capture or configure other triggers.
 - Remote config over OpAMP: signal modes, sample rates, triggers and captures from the project's **Data Collection** page, or the same settings in the app with `collection:`
 - Captures on demand, from the dashboard or from a recording trigger on the device (a journey of taps, navigations and log lines)
 - Session replay as a wireframe of the widget tree on every platform, with the app's images as small pictures, or as MP4 video with the `traceway_video` add-on on Android, iOS and macOS
@@ -27,7 +27,7 @@ These pages describe version 2.3.0. It needs a Traceway server that accepts Flut
 - App performance metrics: start, screen display times, slow and frozen frames, hangs, unhandled errors, sessions, users, memory and requests, aggregated on the device; they fill the project's **Flutter Performance** dashboard
 - Network requests as client spans, with W3C `traceparent` propagation to your backend, and `Traceway.tracer` for spans of your own
 - Any OpenTelemetry backend: logs, spans and metrics to an OTLP/HTTP receiver, next to Traceway or without it
-- Crash safe: nothing the SDK does can take the app down
+- [Error handling](#crash-safety) that keeps your app’s own exception handlers in place
 
 ## Requirements
 
@@ -147,7 +147,15 @@ Every exception and message also says where the app was when it happened: `app.s
 
 Identical errors within a second are sent once, and at most 60 errors leave per minute; the next error sent carries how many were held back (`traceway.error.suppressed_count`).
 
-By default, network failures are not reported: a `SocketException`, a `ClientException`, a `HandshakeException`, `Failed host lookup`, `Connection closed before full header was received`, `Connection reset by peer`, `Connection refused`, `Network is unreachable`, a timeout (`/timeout/i`) or a 4xx status (`/status code (of )?4\d{2}/`, `/failed: 4\d{2}/`, `/statusCode: 4\d{2}/`); the list is `defaultIgnoreErrors`. `ignoreErrors` replaces it, so add to the defaults to keep them. A `String` matches if it occurs in the first line of the error's `Type: message`, and a `RegExp` if it matches that line; the stack is never matched. An empty list reports everything. `beforeCapture` sees every exception and message that is not ignored and returns `false` to drop it; a callback that throws is logged in debug and the record is kept. With `debug: true` the console says why a record was dropped, once per reason.
+By default, `defaultIgnoreErrors` filters out these common network failures.
+
+- `SocketException`, `ClientException` and `HandshakeException`.
+- Messages containing `Failed host lookup`, `Connection closed before full header was received`, `Connection reset by peer`, `Connection refused` or `Network is unreachable`.
+- Messages matching `/timeout/i`, `/status code (of )?4\d{2}/`, `/failed: 4\d{2}/` or `/statusCode: 4\d{2}/`.
+
+Setting `ignoreErrors` replaces the defaults. To add a filter, append it to the defaults. An empty list disables this filter. A `String` matches a substring and a `RegExp` matches a pattern. Both check only the first line of `Type: message`.
+
+`beforeCapture` receives the remaining exceptions and messages. Return `false` to drop a record. If the callback throws, the SDK keeps the record. With `debug: true` it logs callback errors and explains dropped records once per reason.
 
 ```dart
 TracewayOptions(
@@ -266,7 +274,9 @@ The signal names, modes, triggers and limits are the browser, Android and iOS SD
 
 ## Remote config
 
-The SDK polls the server over OpAMP (plain HTTP): at start, at the interval the server sets (5 minutes by default, 60 seconds while a capture targets the device), when the app returns to the foreground and a poll is due, and about 2 seconds after `Traceway.setAttribute` or a new session, so a rule targeting an attribute applies soon. It applies the collection settings you define under **Data Collection** in the project's sidebar: signal modes and sample rates, buffer sizes, replay settings (`replay.mode`, `replay.sessionSampleRate`, `replay.captureMode`, `replay.maskAllInputs`, `replay.images`), metrics settings, extra triggers (for example "flush when `checkout_failed` happens twice in a minute") and on-demand captures of one user or device. [Configure Session Capture](/client/flutter/session-capture) walks through the rule editor; [Remote SDK Config](/learn/remote-config/setup) explains the whole feature.
+Open **Data Collection** to choose which signals to send, set sample rates and buffer sizes, configure metrics and adjust replay settings (mode, sampling, recording format, input masking and images). You can also set upload triggers or start a capture for one user or device. See [Configure Session Capture](/client/flutter/session-capture) for a walkthrough and [Remote SDK Config](/learn/remote-config/setup) for the full setup.
+
+The SDK checks for settings over OpAMP at startup and every five minutes by default. While a capture targets the device, the interval drops to 60 seconds. Starting a session or calling `Traceway.setAttribute` schedules a check about two seconds later. When the app returns to the foreground, the SDK checks whether a poll is due.
 
 - The `capture*` options, `screenCapture`, `replayImages` and `sessions` are **ceilings**. Remote settings can lower what is collected but never raise it: with `captureNetwork: false` no rule can turn network capture on, and without `screenCapture: true` nothing is recorded. `sampleRate`, `baselineSampleRate`, `recordAllSessions` and `screenCaptureMode` are defaults: a rule can change them in either direction.
 - The last applied settings are cached on disk, so the next start applies them before its first poll answers.
@@ -334,7 +344,9 @@ The step format is the browser SDK's, so the dashboard builds and validates both
 
 ### Naming views
 
-In a Flutter app the views a selector names are widgets. A click or hover step takes a selector in CSS syntax. The SDK hit-tests the pointer position, takes the chain of widgets under it from the deepest one up to the root, and runs the selector over that chain. A tap matches when the widget under the finger or any widget above it matches, the way a browser click matches its target or an ancestor. A tap is a pointer that lifts within the touch slop and before `kLongPressTimeout` (500 ms), so a long press is not a tap. Hover fires when a mouse pointer enters a matching widget, so it never fires on a touch screen.
+Use a CSS selector for a click or hover step. The SDK tests the widget under the pointer and each ancestor up to the root. Tapping the text inside a button, for example, can match the button’s selector.
+
+A tap must stay within Flutter’s movement tolerance and end before `kLongPressTimeout` (500 ms). Long presses don’t count. Hover requires a pointer, such as a mouse, to enter a matching widget.
 
 Each part of the syntax reads one property of a widget:
 
@@ -375,7 +387,13 @@ The rules the dashboard and the SDK both apply:
 - Widget type names are minified in `--obfuscate` builds. Match by key, identifier, role, label or text there; recorded selectors leave the type out in such a build.
 - `captureUserActions: false` turns taps off, and click and hover steps with them.
 
-You rarely write a selector by hand. Every tap is recorded as `browser.user_action.click` with the selector of the control that handled it (`browser.css_selector`), and the **Actions** list of a session shows it, for example `ElevatedButton#pay` or `ElevatedButton[text="Print Log Lines"]`. Copy it into a click step as it is: the SDK only records a selector it has checked against the tapped widget. It picks the most stable name the control has, in this order: a string key or semantics identifier, any other key, the shown text (up to 40 characters), the label, then the type alone, with the nearest named widget above it in front when there is one (`#cart ElevatedButton`). The record also carries `app.widget.name`, `app.widget.id`, `app.widget.text`, `app.widget.label`, `app.screen.coordinate.x`, `app.screen.coordinate.y` and `app.screen.name`. The shown text, the label and the keys of a widget inside a [mask](#privacy-masks) are never sent.
+**Copy a selector from a session.** Open **Actions**, find the tap and copy its selector into a click step. For example, you might see `ElevatedButton#pay` or `ElevatedButton[text="Print Log Lines"]`. The SDK checks that the selector matches the tapped control before saving it as `browser.css_selector` on the `browser.user_action.click` event.
+
+Flutter first looks for a string key or semantics identifier on the control, then another key, visible text (up to 40 characters) or a label. If only the widget type is available, the SDK includes the nearest named ancestor when it can (`#cart ElevatedButton`).
+
+A widget inside a [privacy mask](#privacy-masks) contributes no text, label or keys.
+
+Other tap attributes include `app.widget.name`, `app.widget.id`, `app.widget.text`, `app.widget.label`, `app.screen.coordinate.x`, `app.screen.coordinate.y` and `app.screen.name`.
 
 ### Naming screens
 
@@ -448,7 +466,12 @@ TracewayOptions(screenCapture: true)
 
 **Video is Flutter only**: the Android and iOS SDKs always record a wireframe. Without the add-on, or where there is no video encoder (Linux, Windows), the Flutter SDK records a wireframe whichever mode is asked for.
 
-A rule's `replay.captureMode` (`video` or `wireframe`, **Replay type** in the rule editor) overrides `screenCaptureMode`; leaving it unset keeps the app's choice. A change applies at once unless the current session already uploaded replay in the other mode; then it applies from the next session, so one session's replay is all video or all wireframe. The recorder is replaced when the mode changes, so the frames buffered so far are dropped and the next clip only reaches back to the switch. The rule arrives with the first poll, which can answer after the first session has started: an app's first launch starts in `screenCaptureMode` and switches when the poll answers, and later launches start in the cached setting, unless `persistToDisk` is off. To record one mode from the very first session, set `screenCaptureMode` in the app instead of relying on a rule.
+Set `screenCaptureMode` in the app to choose the format from the first frame. A **Replay type** rule (`replay.captureMode`) can override it with `video` or `wireframe`.
+
+- **Before any replay upload**, the SDK can switch immediately. Switching discards buffered frames, so the next clip can only reach back to the switch.
+- **After an upload**, the change waits until the next session. Each session uses one format throughout its uploaded replay.
+
+On the first launch, the app uses `screenCaptureMode` until the server answers the first poll. Later launches use the cached setting unless you turn off `persistToDisk`.
 
 - **Error clip.** An exception uploads the replay of up to the last 30 seconds (the replay `lookbackSeconds` of the built-in trigger), cut to the `maxBufferFrames` frames the device holds, and links it to the exception. A wireframe frame is kept only when the screen changed, so the default 150 frames at the default 5 a second cover at least 30 seconds. Video takes a frame every `1/fps` seconds, so the same 150 frames are the last 30 seconds.
 - **Streaming.** While a capture or a rule streams replay, the session leaves as consecutive segments of 80% of the frame ring, at most 10 seconds (10 seconds with the default `maxBufferFrames` and `fps`): wireframe segments that each start with a full snapshot, or MP4 segments, each starting where the previous one ended. The session player plays them back to back. An exception during a streaming capture still gets a clip of its own.
@@ -463,12 +486,14 @@ TracewayOptions(
 )
 ```
 
-Instead of pictures of the screen, the SDK records the widget tree. After a frame the app drew (at most `fps` times a second, 5 by default and at most, and not at all while nothing changes) it walks the elements under `Traceway` and turns what they paint into HTML: boxes with their colors, gradients, borders, corners and shadows, text with its size, weight and color, clips, opacity, transforms and scroll positions, as absolutely positioned elements nested the way Flutter paints them. What changes from one frame to the next becomes an rrweb mutation, so the dashboard replays the session with the same player as a browser session, taps and drags included. The Android and iOS SDKs record the same kind of wireframe, with the same stylesheet.
+After a screen change, the SDK reads the widget tree under `Traceway` and translates it into HTML. The replay shows colors, gradients, borders, corners, shadows, text styling, clipping, opacity, transforms and scroll positions. rrweb records the changes between frames. The dashboard plays them back with taps and drags, using the same player as browser sessions.
 
-- **Small and cheap.** No screenshot is taken and no video is encoded: a segment is JSON, the whole screen once and then what changed, plus the small pictures of the images it shows when the [image policy](#images) allows it, made off the UI isolate. Without pictures, a 10-second segment of a list being scrolled is about 3 KB as it is uploaded (31 KB of JSON before gzip); pictures add up to 128 KiB a segment. A streaming session uploads its first segment and then nothing while the screen stays as it is. Recording costs a walk of the tree after the frames that changed something.
-- **Paced.** The walk is the only part of a capture on the UI isolate; the diff, the rrweb events, the picture limit and the segments are made on a background isolate (a clip of at most 8 frames and 1500 nodes is small enough to be assembled in place), and pictures are encoded on another. A walk starts only while the walks of the last second took under 100 ms of the UI isolate, and one that goes past that is paid back before the next (a 300 ms walk is followed by 3 seconds without one), so the walks stay within a tenth of the time. One walk stops at 3000 nodes. A capture that falls behind doubles the interval, down to one capture a second, and captures that keep up bring it back. A scroll coming to rest, a route change and a pause in typing (300 ms) get a capture as soon as that time allows, whatever the backoff. Session events report `traceway.replay.capture_rate` (the median captures a second over the seconds the screen changed), `traceway.replay.dropped_captures` and `traceway.replay.capture_ui_ms` (the mean time of a read on the UI isolate).
+- **Size.** Each segment starts with the whole screen, followed by changes. In a scrolling list, a 10-second segment without images took about 3 KB after compression (31 KB before). [Images](#images) can add up to 128 KiB per segment. An idle screen needs no further uploads.
+- **Capture rate.** The SDK reads up to 3,000 nodes per frame on the UI isolate. Background isolates compare frames, assemble segments and encode images. Small clips (up to 8 frames and 1,500 nodes) can be assembled locally. [The recorder slows down](/client/flutter/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app) if it falls behind. Session events report the mean time per read in `traceway.replay.capture_ui_ms`.
 - **Every platform**, Linux and Windows included: no video encoder and no native code are needed.
-- **Not pixel-exact.** The browser draws the text in its own font: Roboto's stack, or Apple's system font stack for an app running on iOS or macOS. Icons are drawn from a small picture of each glyph, made once per icon. Custom painting (`CustomPaint`, charts) is a dashed outline. Images follow the [image policy](#images). Web views, maps and other platform views, and video textures, are labeled placeholders: their pixels never pass through Flutter. Checkboxes, switches, radios, sliders, segmented buttons and progress indicators are drawn from their state; 3D transforms keep their perspective, blurs and grayscale filters are CSS filters, and shapes CSS has no shape for (beveled corners, stars, `ClipPath` clippers) become clip paths.
+- **Text and controls.** The player uses the Roboto font stack, or Apple’s system font stack for iOS and macOS apps. It draws icons from cached glyphs and uses each control's state to render checkboxes, switches, radio buttons, sliders, segmented buttons and progress indicators.
+- **Shapes and effects.** Replay preserves perspective, blur and grayscale. It uses clip paths for stars, beveled corners and `ClipPath` shapes.
+- **Placeholders.** Custom painting, including charts drawn with `CustomPaint`, appears as a dashed outline. Web views, maps, other platform views and video textures appear as labeled placeholders. For image widgets, see [Images](#images).
 - **Keyboard.** The soft keyboard, which the platform draws, is a neutral "Keyboard" box while the view's bottom inset is up, as on Android and iOS; its keys are never recorded.
 - **Typed text.** Text typed into fields is replaced with `*` unless a rule sets `replay.maskAllInputs: false`; obscured fields always are.
 
@@ -521,35 +546,13 @@ project(":flutter_quick_video_encoder") {
 
 ### Images
 
-The `replay.images` setting says when a wireframe may show the app's images: `off`, `wifi` (the default) or `always`. A rule sets it (**Data Collection** › rule › **What to record** › **More settings** › **Replay images**), or `collection: {'replay': {'images': 'off'}}` in the app. `TracewayOptions.replayImages` (`TracewayImagePolicy.off`, `.wifi`, `.always`; default `always`) is its ceiling: the policy in effect is the lower of the two, in the order `off`, `wifi`, `always`.
+By default, Flutter copies images into a wireframe on unmetered connections. On a metered or unknown connection, it keeps the URL for network images and uses placeholders for other images. The replay player can fetch the image from that URL.
 
-What a wireframe shows of an image is decided when the frame is captured, so a picture recorded on Wi‑Fi stays in its clip:
+To exclude both copies and URLs, set `replayImages: TracewayImagePolicy.off`. A [Data Collection rule](/learn/remote-config/reference#replay) can further restrict what your app allows. If your app needs to decide which connections count as unmetered, supply `isUnmeteredNetwork`.
 
-| `replay.images`  | Network                     | Images (`Image`, `RawImage`, `FadeInImage`, `Ink.image`'s child…)                                                                                                                                                                     |
-| ---------------- | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `off`            | any                         | a grey placeholder; no URL, no pixels                                                                                                                                                                                                 |
-| `wifi` (default) | metered or unknown          | an image loaded from the network (`Image.network`, `NetworkImage` through `ResizeImage`, an `http(s)` URL) is an `<img>` with that URL, which the browser that plays the replay fetches; others are placeholders. Nothing is uploaded |
-| `wifi`           | unmetered (Wi‑Fi, Ethernet) | the pixels of every image, network, asset, memory or file, inlined as a small picture                                                                                                                                                 |
-| `always`         | any                         | the same                                                                                                                                                                                                                              |
+**Video includes images regardless of the wireframe setting.** Use [`TracewayMask`](#privacy-masks) to hide sensitive images in either mode.
 
-- **The picture** is made from the image's decoded pixels, never a screenshot: the part its `fit` and `alignment` show, at its displayed size (one pixel per logical pixel, longest side at most 384), tint and mirroring included. The raster thread draws it and a background isolate encodes it, as JPEG at quality 0.45; a picture with see-through pixels is never JPEG (it would replay as a box over white) but PNG, its longest side at most 192 px. One over 48 KiB is tried again at half size, then left out. The first frame shows the URL or the placeholder, a later one the picture.
-- **Bounded**: the same image at the same size is one picture however many widgets show it; at most 128 per recorder (the one shown longest ago makes room), and a session uploads at most 4 MiB of pictures, each counted once when it is first uploaded (see [the limits](/client/flutter/session-capture)). An animated image (a GIF) is not recorded frame by frame: after its first three frames it is its URL or the placeholder until it rests.
-- Each wireframe segment or clip allows up to 128 KiB of embedded raster image data, counting base64 URLs each time they appear in snapshots or updates. If the segment exceeds that total, the SDK sends it as a layout-only wireframe with placeholders for its images and icons and the same events, text masks and image positions. The next segment has its own allowance.
-- **Unmetered** is what `TracewayOptions.isUnmeteredNetwork` says when the app sets it (from `connectivity_plus`, say); otherwise the SDK guesses from the network interfaces that are up (Android `wlan*`/`eth*`, iOS `en0`, desktop Wi‑Fi and Ethernet), without a plugin. The guess reads the interfaces' names only: it takes a hotspot shared by a phone for Wi‑Fi, and any `wlan*` interface with an address, whatever carries the traffic. An app that must not upload pictures over mobile data answers `isUnmeteredNetwork` itself. Until the network is known, it counts as metered. The policy covers pictures only: replay, video and telemetry upload on any network.
-- A `DecorationImage` (a `BoxDecoration` image, `CircleAvatar.backgroundImage`) keeps its URL or the placeholder: its pixels are not inlined.
-- A stricter value (`always` to `wifi` or `off`, `wifi` to `off`) takes effect as soon as the setting arrives: the frames held and the clips not uploaded yet are dropped, and the screen is taken again. A looser value drops nothing. Every image inside a [mask](#privacy-masks) is a placeholder, and nothing of it is drawn or encoded.
-- Video records the screen's pixels, images included, whatever the policy: mask an image with `TracewayMask` to hide it there.
-- With `debug: true` the console says when a picture was dropped for its size or the session's budget.
-
-```dart
-TracewayOptions(
-  screenCapture: true,
-  isUnmeteredNetwork: () async => (await Connectivity().checkConnectivity())
-      .any((c) => c == ConnectivityResult.wifi || c == ConnectivityResult.ethernet),
-)
-```
-
-Session records carry `traceway.replay.images` (the policy in effect when the session started; `off` when the screen is not recorded) and `traceway.replay.image_bytes`. The Android and iOS SDKs inline the pictures of image views with the same encoding and limits.
+See [image settings and size limits](/client/flutter/session-capture#step-3-choose-whether-replays-show-images) for a `connectivity_plus` example and the behavior of different image widgets.
 
 ### Privacy masks
 
@@ -592,15 +595,23 @@ ListTile(key: const ValueKey('traceway-blank'), title: Text(account.iban))
 
 The marker takes the place of the widget's own key and is never reported as its ID. Flutter requires the keys of the children of one `Row`, `Column`, `Stack` or other multi-child widget to differ, so mark one of them this way and wrap the others in `TracewayMask`.
 
-A mask covers the widget where it is in each recorded frame: its place is read from the render tree when the frame is captured, so it stays on the widget while that scrolls in a list, animates or is transformed. A `TracewayMask` also covers what the widgets inside it open: the menu of a `DropdownButton` or `PopupMenuButton`, and a dialog or bottom sheet opened with `showDialog` or `showModalBottomSheet` from a context inside the mask. A marker key does not do this, and neither do `showCupertinoDialog`, `showCupertinoModalPopup` or a route you push yourself: mask their content. A mask around a `Hero` does not follow the hero's flight, so put the mask inside it (`Hero(child: TracewayMask(child: …))`).
+A mask follows a widget as it scrolls, moves or changes shape. The SDK reads the widget’s position from the render tree for each frame.
 
-Text typed into fields is masked as well: in a wireframe it is replaced with `*`; in a video the text area of every field the user types into is pixelated, like a blur mask. A rule's `replay.maskAllInputs: false` turns this off, except for password fields (`obscureText: true`): in a wireframe their text is always replaced with `*`, and in a video they are always covered by an opaque box, which also hides the last character the field shows while the user types. Turning `maskAllInputs` back on drops the frames recorded without it and the clips made from them that are not uploaded yet.
+- `TracewayMask` also covers `DropdownButton` and `PopupMenuButton` menus, and dialogs or bottom sheets opened with `showDialog` or `showModalBottomSheet` from a context inside the mask. A marker key covers only the widget.
+- Mask the contents of `showCupertinoDialog`, `showCupertinoModalPopup` and routes you push yourself.
+- For a `Hero` animation, put the mask inside the hero (`Hero(child: TracewayMask(child: …))`) so it travels with the widget.
+
+By default, wireframes replace typed characters with `*` and video pixelates the input area. A rule can turn this off with `replay.maskAllInputs: false`. Turning masking back on discards frames and pending clips recorded while it was off.
+
+Password fields (`obscureText: true`) stay hidden. Wireframes replace the text with `*`. Video covers the whole field with an opaque box, including the last character as the user types.
 
 `TracewayPrivacyMask`, the name in 1.x, is a deprecated alias of `TracewayMask`.
 
 ## Network requests
 
-Every dart:io HTTP request is recorded as a client span (method, URL, status, duration, byte counts) through `HttpOverrides.global`, which `Traceway.run()` installs with `captureNetwork: true`. This catches `package:http`, Dio, and any other library on the dart:io `HttpClient`, and keeps the app's own `HttpOverrides` proxy settings. Plugins that call a native SDK over a platform channel (Firebase, for example) send their requests outside Dart and are not recorded. The span ends when the response body has been read (or failed, or was cancelled); a body that is never read ends it after 10 s. No headers or bodies are recorded, and the SDK's own requests are not recorded.
+With `captureNetwork: true`, `Traceway.run()` installs `HttpOverrides.global` and preserves your app's proxy settings. Requests from `dart:io`'s `HttpClient`, including the default clients in `package:http` and Dio, produce client spans. The SDK skips its own requests and can't see calls made by native plugins such as Firebase.
+
+Each span records the method, URL, status, duration and byte counts. Headers and bodies stay out of the span. It ends when the body finishes, fails or is cancelled. If the app never reads the body, the span ends after 10 seconds.
 
 ### Clients that bypass dart:io
 
@@ -618,7 +629,7 @@ final res = await client.get(Uri.parse('https://api.example.com/users'));
 
 ### Connect requests to backend traces
 
-`propagateTraceHeaderUrls` lists the URLs whose requests carry a W3C `traceparent` header naming the request's client span, so the backend's spans join the app's trace in Traceway or any OpenTelemetry backend. A `String` matches URLs that start with it, and one that names a host (`https://api.example.com`) matches that host only, on any port, not `https://api.example.com.other.net`. A `RegExp` matches the URLs it matches:
+To connect a request to its backend trace, add the backend URL to `propagateTraceHeaderUrls`. The client sends a W3C `traceparent` header for matching requests. A string matches a URL prefix. A bare origin such as `https://api.example.com` matches that host on any port and excludes lookalikes such as `https://api.example.com.other.net`. Use a `RegExp` for more complex patterns.
 
 ```dart
 TracewayOptions(
@@ -629,7 +640,11 @@ TracewayOptions(
 )
 ```
 
-It is empty by default, because a header a server does not expect can break a strict CORS or request-signature check. It applies, once the SDK has started, to every request sent through `TracewayHttpClient`, and to other dart:io requests only with `captureNetwork: true`, because the `HttpOverrides` that add the header are installed only then. A request that already carries a `traceparent` (the app's own tracing) keeps it, and its span is recorded as before. The client span of a propagated dart:io request starts when the request is opened, so it includes connecting and the TLS handshake. Requests to Traceway and to the `telemetry` receivers never carry it. The backend must extract `traceparent`, as any OpenTelemetry HTTP instrumentation does; see [distributed tracing](/client/js-sdk/distributed-tracing) for the same mechanism in the browser SDK.
+The list starts empty because unexpected headers can break CORS or request signatures. Your backend needs to read `traceparent`, as OpenTelemetry HTTP instrumentation does. See [distributed tracing](/client/js-sdk/distributed-tracing) for the browser equivalent.
+
+- After startup, the list applies to every `TracewayHttpClient` request. Other `dart:io` requests require `captureNetwork: true` to install the HTTP overrides.
+- The SDK preserves an existing `traceparent` and still records the client span. For propagated `dart:io` requests the span includes connection setup and the TLS handshake.
+- Traceway excludes its own requests and those to configured `telemetry` receivers from propagation.
 
 ## App performance metrics
 
@@ -819,7 +834,9 @@ Flutter reports hangs as the `app.hang` metric only (see [App performance metric
 
 ### Crash safety
 
-The SDK itself never takes the app down. Every public call, every hook it installs (the `Traceway` widget's pointer callbacks, lifecycle observers, frame callbacks, the navigator observer, the HTTP overrides, the `package:logging` listener) and every timer and background task runs inside one guard: a failure there is contained, printed once per place with `debug: true`, and the app's own operation completes. An error object whose `toString()` throws, or an `ignoreErrors` pattern that throws, does not make a call throw into the app's `catch` block. The app's own errors are recorded and then handed on as without the SDK: to a zone around `Traceway.run`, or to the app's own `PlatformDispatcher.onError` (Crashlytics, say), once each. `flush()` and `shutdown()` wait at most 10 seconds for a clip whose encoder never answers.
+The SDK catches failures in its own calls, hooks and background tasks. With `debug: true` it logs each failure location once. For example, a broken `toString()` on an error object won’t throw a second error into your `catch` block.
+
+After recording an app error, Traceway forwards it to the surrounding zone or your `PlatformDispatcher.onError` handler. If a clip encoder stops responding, `flush()` and `shutdown()` wait up to ten seconds for the clip.
 
 ## What gets captured automatically
 
@@ -898,7 +915,9 @@ The demo app (`example/lib/main.dart`, release build) on Android 14. Bytes are r
 | Its video clip, with video replay   | one upload to `/api/recordings`                                                               | up to about 7.5 MB      |
 | A capture that streams video replay | one 10-second segment, and a poll every 60 seconds                                            | up to about 2.5 MB each |
 
-An OpAMP poll carries the full agent description (instance id, resource, session id, global attributes), so any server replica can answer it; the answer is 61 bytes unless a rule or a capture changed. A video clip's size depends on the screen and on how much moves. The figures are the ceiling at the encoder's 2 Mbit/s target, for a clip of the last 30 seconds and a segment of 10; a mostly still UI is far below it (10-second clips in 2.0 were 10 to 280 KB), and 2.1 sizes have not been measured on devices. A wireframe segment without pictures is a few kilobytes.
+Each OpAMP poll includes the instance ID, resource, session ID and global attributes. Any server replica can answer it. The response is 61 bytes when the configuration and captures haven't changed.
+
+The video figures are estimates at the encoder's 2 Mbit/s target for a 30-second clip or a 10-second segment. Actual size depends on the screen and how much moves. In 2.0, a mostly still screen produced 10 to 280 KB for 10 seconds. We haven't measured 2.1 video sizes on devices. A wireframe segment without images usually takes a few kilobytes.
 
 ![What one exception sends: the record goes to disk first, then the breadcrumbs and the clip](/flutter/flutter-exception-flow.png)
 

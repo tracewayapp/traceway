@@ -172,7 +172,7 @@ Then:
 2. Create a DNS CNAME record from `status.acme.com` to your Traceway instance's hostname.
 3. Add `status.acme.com` to your reverse proxy with its certificate. The proxy must pass the original `Host` header through, since that is how Traceway recognizes the domain. Cloudflare, Caddy and Traefik do this by default. With nginx, set `proxy_set_header Host $host;`.
 
-Anyone who opens `https://status.acme.com` sees the status page at `/`, whether or not they are logged in to Traceway. The dashboard is never served on a status domain, and every other path redirects to `/`. The custom domain can't be the hostname Traceway itself runs on, and one domain belongs to one status page.
+Visitors to `https://status.acme.com` see the public status page at `/`. You can also embed that URL in an iframe. Other page URLs on this host redirect to `/`. Static assets and the API remain available. Use a separate hostname from the Traceway dashboard and assign it to only one status page.
 
 ### Path 2: embed the page in an iframe
 
@@ -278,7 +278,10 @@ Monitors feed a full incident-management workflow, covered in depth in [Incident
 
 ## Monitors in the CLI and for AI agents
 
-The [CLI](/learn/cli) and the [MCP server](/learn/mcp) can read monitors. With [agent write access](/learn/agent-write-access), they can also create HTTP and TCP monitors and manage, pause, resume, delete or run existing monitors. Browser probes execute Playwright code with the runner’s permissions. Write the test by hand, test it manually, review it and create the monitor in the dashboard. Edit its script and environment there. Agents can update an existing browser monitor’s name, schedule and state by omitting `config`. With agent write access they also configure the organization’s status pages: title, slug, shown monitors, description, public visibility and custom domain. Recording incidents and posting public timeline updates on a status page stays in the dashboard, because that is public content a person should sign off.
+You can read monitors with the [CLI](/learn/cli) or [MCP server](/learn/mcp). With [agent write access](/learn/agent-write-access), you can create HTTP and TCP monitors or update, pause, resume, delete and run existing monitors.
+
+- **Browser monitors.** Create the monitor and review its Playwright script and environment in the dashboard. The script runs with the runner's permissions. Agents can change the name, schedule and state of an existing monitor by omitting `config`.
+- **Status pages.** An organization owner or admin can use a write credential to manage the title, slug, monitors, description, visibility and custom domain. Use the dashboard to record incidents and publish timeline updates.
 
 ```bash
 # Every monitor of the project with its current status
@@ -333,11 +336,11 @@ Browser monitors execute real user-authored JavaScript, so where that code runs 
 | `embedded` | The backend spawns Playwright in-process. Ships ready to go in the [`:browser` image](/server/browser), or [without Docker](/server/browser#without-docker) on any host with Node and a Playwright harness. |
 | `remote` | The backend only queues browser runs; one or more [**runners**](/server/runner) claim and execute them. |
 
-Runners are deployment infrastructure, managed by whoever operates the server, not by dashboard users. There is nothing to create in the UI: set a shared secret on the server (`SYNTHETICS_RUNNER_SECRET`, required for `remote` mode) and start the `traceway-runner` binary anywhere with outbound HTTPS. Each runner self-registers under its name on first poll and only makes outbound connections (long-polling), so it works behind NAT with no inbound port. Work distributes itself: an idle runner claims the next queued run, a busy one is not asking, so adding capacity is just starting more runners. Rotate the fleet credential by changing the secret and restarting the runners.
+In **remote** mode, set `SYNTHETICS_RUNNER_SECRET` on the server. On each runner, set `TRACEWAY_RUNNER_SECRET` to the same value and `TRACEWAY_URL` to your Traceway instance. Start `traceway-runner` on a host with outbound HTTPS access. It registers on its first poll and needs no inbound port.
 
-The [Remote Runners guide](/server/runner) walks through the whole setup: getting the binary, preparing the Playwright harness, a systemd unit, verifying the runner is attached, and operations like rotation, scaling, and per-runner self-monitoring via `TRACEWAY_RUNNER_MONITORING`.
+See [Remote Runners](/server/runner) for installation, Playwright setup, service configuration, credential rotation and monitoring.
 
-Browser scripts run with an allowlisted environment: they see the variables configured on the monitor, never the server's own environment. In embedded mode the scripts still execute inside the Traceway container as arbitrary code, which is the trade-off for one-container convenience; use `remote` mode to keep them off the box entirely.
+**Choose where scripts can run.** Traceway limits the environment variables passed to a script. In embedded mode, monitor authors can still run code inside the backend container. Use a remote runner on a separate host to isolate that work.
 
 ## Configuration
 
@@ -371,7 +374,7 @@ When self-monitoring is on (`MONITORING_TRACEWAY_URL`), the instance emits `trac
 | Action | Who |
 |---|---|
 | See monitors, run history and incidents | Every member of the organization |
-| Create, edit, pause, delete and run a monitor | Members with write access to the project, which is every role except `readonly` |
+| Create, edit, pause, delete and run a monitor | Members with effective write access to the project, including any project role override |
 | Add the **Monitor Down** alert rule | Members with write access to the project |
 | Create, edit and delete status pages | Organization owners and admins |
 | Open a public status page | Anyone with the address |

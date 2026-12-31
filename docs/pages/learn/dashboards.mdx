@@ -4,21 +4,19 @@ description: "Create metric dashboards, apply them to projects, manage their JSO
 
 # Dashboards
 
-A dashboard is a page of charts built from your [metrics](/learn/metrics). This page shows how to add one, put your own metrics on it, and share it with people who have no Traceway account.
-
-A dashboard belongs to your **organization**, not to one project. You build it once, show it in any number of projects, and an edit shows up in all of them. Underneath, every dashboard is one JSON document, so you can also edit, export, import and version it as code.
+Open **Metrics** in the project sidebar to chart [metrics](/learn/metrics) or build widgets from queries. Dashboards belong to your organization. If you apply a dashboard to several projects, each project shows its own data and edits to the dashboard appear in all of them.
 
 <img src="/dashboards/dashboards-page.png" alt="The Dashboards page with two dashboard tabs and six line charts of Go runtime metrics, ending in an Add Metric Widget tile" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1950} decoding="async" fetchPriority="high" />
 
-Two steps get you a chart: [add a dashboard](#step-1-add-a-dashboard), then [add a widget](#step-2-add-a-widget) for a metric. Everything after that is optional.
+To chart a metric, [choose a dashboard](#step-1-add-a-dashboard) and [add a widget](#step-2-add-a-widget). You can also [share a read-only link](#share-and-embed-a-dashboard) or [manage the dashboard as JSON](#dashboards-as-code).
 
 ## Step 1: Add a dashboard
 
-**Metrics** in the project's sidebar lists the dashboards shown in the current project. A new project starts with the one that fits it: **OTelemetry Server Agent** for an OpenTelemetry backend, **Web Performance** for a React, Vue, Svelte or jQuery project, **Flutter Performance** for a Flutter app, **React Native Performance** for a React Native app, and **Mobile Performance** for an Android or iOS app. To add another:
+When you create a project in the dashboard, Traceway adds a [built-in dashboard](#built-in-templates) for its framework. You can use it or add another one.
 
 1. Open **Metrics** in the sidebar.
-2. Press <kbd>⌘K</kbd> (<kbd>Ctrl K</kbd> on Windows and Linux), or click **Add or find dashboards...** at the top of the page. A project that has no dashboard yet shows a **Browse Dashboards & Templates** button instead, or in a browser or mobile project a button that adds its default dashboard.
-3. Pick what to add:
+2. Press <kbd>⌘K</kbd> (<kbd>Ctrl K</kbd> on Windows and Linux) or select **Add or find dashboards...**. If the project has no dashboards, select **Browse Dashboards & Templates**. Browser and mobile projects may offer a button to add their default dashboard directly.
+3. Choose how to add the dashboard.
    - **New Dashboard** asks for a name and creates an empty dashboard. Names are unique within the organization and at most 100 characters long.
    - A **template** installs a ready-made dashboard as a new dashboard of your organization. The [built-in templates](#built-in-templates) are listed below.
    - One of **Your Dashboards** shows an existing dashboard in this project as well. A dashboard from another organization is copied instead.
@@ -80,15 +78,15 @@ What each of these needs is in [Who can do what](#who-can-do-what).
 
 ## Filtering by instance
 
-The filter under the page title narrows every widget on the page to one reporting machine. Click **Add filter**, choose an **Instance** and click **Apply 1 change**. The list holds the `server_name` values seen in the selected time range, so it shows what is reporting now and not a fixed list.
+Open a dashboard in a backend project, choose **Instance** in the filter bar and select a server. The list shows the `server_name` values reported in the selected time range.
 
-The filter is added to each widget's queries, on top of the filters the widget already has. Nothing is saved to the dashboard, so it does not change what your teammates see. It lives in the URL as `?server=<name>` and survives a change of time range, which makes the filtered view a link you can pass on.
+The filter applies to every widget for this view. The URL keeps it as `?server=<name>`, so you can change the time range or share the filtered link. It leaves the saved dashboard unchanged.
 
 Without a filter a widget shows whatever its sources define. The **OTelemetry Server Agent** template groups every widget by `server_name`, so its charts draw one line per server until you pick one. A widget of your own does the same once you set its **Group By** to `server_name`.
 
-This is where a row on the organization's [server list](/learn/organization-overview#servers) leads. Selecting a server there opens its project's dashboards already filtered to that machine over the last 30 minutes, on the **OTelemetry Server Agent** dashboard when the project has it. Remove the filter to see the whole project again.
+Selecting a server on the [organization server list](/learn/organization-overview#servers) opens this view for the last 30 minutes. It opens **OTelemetry Server Agent** if available. Remove **Instance** to see the whole project.
 
-Browser and Flutter projects have no instances. Their filters are **Release** and **OS**, plus **Country** once the project has country data. The [RUM walkthrough](/learn/rum) shows them in use.
+Browser and mobile projects use **Release** and **OS** filters. **Country** appears when country data is available. See the [RUM walkthrough](/learn/rum).
 
 ## Starring widgets
 
@@ -132,7 +130,9 @@ The request your backend sends:
 POST /api/dashboards/{dashboardId}/embed-token?projectId={projectId}&timeframe=7d
 ```
 
-Use the dashboard's **numeric ID** and the project's **UUID**. The dashboard must already be applied to that project. Create a **Read only** personal access token in **Account > Personal Access Tokens** and keep it on your backend. Issuing a link changes nothing, so it needs neither a write token nor **Allow agent writes**, and a read token can be created without an expiry. Its owner needs write access to the project: a `readonly` member cannot share a dashboard. A write token works too.
+Use the dashboard's **numeric ID** and the project's **UUID**. Apply the dashboard to the project before issuing a link.
+
+Open the menu under your name and select **Personal Access Tokens**. Create a **Read only** token for an account with project write access. Keep the token on your backend. You can issue links with **Allow agent writes** off. A read token can have no expiry, but each link still expires.
 
 Use the optional `timeframe` query parameter to choose how much history every widget displays. Omit it for the **last 42 hours**. Use a positive whole number followed by `m` (minutes), `h` (hours) or `d` (24-hour days), up to 731 days. For example, `timeframe=30m`, `timeframe=42h` and `timeframe=7d` show the last half hour, 42 hours and week respectively. The `last` prefix is also accepted, as in `timeframe=last42h`.
 
@@ -263,7 +263,11 @@ This needs [agent write access](/learn/agent-write-access). [Build dashboards wi
 
 Choose **Import from Grafana** in the search box (<kbd>⌘K</kbd>) and paste or upload a **Classic** Grafana dashboard JSON export. The `panels` array can be at the top level, under `dashboard` in an API response, or under `spec` in a Dashboard resource. If your export uses `elements` and `layout`, export it again in Classic format. This creates a Traceway dashboard that runs against the current project's telemetry. You can also leave the dashboard in Grafana and connect the project as a [Prometheus](/learn/promql) or [Loki](/learn/logql) data source.
 
-Traceway converts time series and graph panels to line charts, stat panels to single values and gauges to gauges. A mixed panel can contain [PromQL](/learn/promql#promql-in-dashboard-widgets), [LogQL](/learn/logql#logql-in-dashboard-widgets) and [TraceQL](/learn/traceql) metric queries. The importer keeps supported TraceQL metrics queries from Tempo panels. It skips trace searches and builder queries with a warning. [Try the two-panel example](/learn/traceql#try-a-grafana-import) to check a total and a latency chart. The importer reads the target's data source before the panel's, including references to exported data source inputs and data source variables. For older exports, use the names `Loki`, `Prometheus` and `Tempo` or include the plugin type. A target marked `queryType: "traceql"` can also be recognized without a data source type. Otherwise, an unknown name alone defaults to Prometheus.
+Traceway imports time series and graph panels as line charts, stat panels as single values and gauges as gauges. A mixed panel can combine [PromQL](/learn/promql#promql-in-dashboard-widgets), [LogQL](/learn/logql#logql-in-dashboard-widgets) and [TraceQL](/learn/traceql) metric queries.
+
+- For Tempo, the importer keeps supported TraceQL metric queries and warns about skipped trace searches and builder queries. [Try the two-panel example](/learn/traceql#try-a-grafana-import) to check a total and a latency chart.
+- The importer checks the target's data source first, then the panel's. It resolves exported data source inputs and variables.
+- For older exports, specify the plugin type or use the name `Loki`, `Prometheus` or `Tempo`. The importer can also recognize `queryType: "traceql"`. An unknown name on its own defaults to Prometheus.
 
 <img src="/dashboards/dashboards-grafana-import.png" alt="The Import from Grafana dialog with a pasted Grafana export, a Load from file button and an Import Dashboard button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1950} decoding="async" loading="lazy" />
 
@@ -365,11 +369,20 @@ Both MCP servers offer `discover_metrics`, `query_metrics`, `list_dashboards`, `
 
 ## Counters, rates and inverted values
 
-Host metrics such as `system.network.io` and `system.disk.io` are cumulative counters: the value only ever grows. Charted as an average they climb forever, so give such a source the **rate** aggregation. Each series (every distinct tag set, so a counter per device or direction stays on its own) is differenced against its previous sample, resets are dropped, and the result is a per-second rate with a matching unit: bytes become `B/s`, packets become packets per second. A rate keeps the same reach as any other aggregation. On ClickHouse a range over six hours reads the minute rollup and one over three days reads the hourly rollup, so buckets there are at least an hour wide.
+Choose **rate** for cumulative counters such as `system.network.io` and `system.disk.io`. For example, a counter that increases by 600 bytes in 10 seconds has a rate of 60 B/s.
 
-A source can also be **inverted**, which charts 1 − value. It is the **Invert** checkbox of the widget editor. The OTel agent reports `system.cpu.utilization` per state, and the `idle` state inverted is the busy share. That is how the Server Agent template draws CPU. The template's other widgets carry the matching filters (state `used` for memory and filesystem usage, `ESTABLISHED` TCP for open connections) so a widget never averages unrelated states together. `system.filesystem.utilization` has no state, one series per mount, so its widget charts the fullest writable mount (`mode=rw`): read-only mounts such as snap images always read as full.
+Traceway calculates changes separately for each set of tags, so devices and directions stay separate until aggregation. It skips counter resets. On ClickHouse, rates use raw samples for ranges up to six hours, one-minute rollups through three days and hourly rollups for longer ranges. The chart interval is at least as wide as the rollup.
 
-Dashboards installed from the Server Agent template before these sources existed are upgraded once at startup: a widget that still carries the original plain average takes the template's current sources for its metric, and so does a Filesystem Utilization widget that still filters on state `used`, which matched no data. A widget you have edited is left as it is.
+Use **Invert** in the widget editor to chart `1 − value`. For example, if CPU idle time is 0.8, the chart shows 0.2 busy. The OTel agent's server dashboard uses these settings.
+
+| Widget | How the template selects the value |
+| --- | --- |
+| CPU utilization | Inverts `system.cpu.utilization` for `state=idle` |
+| Memory utilization, memory usage and filesystem usage | Filters on `state=used` |
+| Filesystem utilization | Shows the fullest writable mount (`mode=rw`). This metric has no `state` tag. Read-only mounts can always report 100%. |
+| Open connections | Selects TCP connections in the `ESTABLISHED` state |
+
+On upgrade, Traceway replaces the original plain averages and the obsolete `state=used` filter on **Filesystem Utilization** with the current template sources. It preserves customized sources.
 
 ## Widget types
 
@@ -395,7 +408,7 @@ Widgets can group series by resource tags such as `container.name`, `k8s.pod.nam
 
 ## Built-in templates
 
-Templates are ready-made dashboards that you install from the search box and then change freely. A template you install becomes an ordinary dashboard of your organization.
+Installing a template creates an editable dashboard in your organization. OpenTelemetry projects start with **OTelemetry Server Agent**. Browser projects get **Web Performance**, Flutter gets **Flutter Performance**, React Native gets **React Native Performance**, and Android and iOS get **Mobile Performance**.
 
 <img src="/dashboards/dashboard-palette-templates.png" alt="The search box filtered to templates: Web Performance, Go Application, Flutter Performance, Mobile Performance and OTelemetry Server Agent, each with its category, widget count and description" style={{ maxWidth: '480px', width: '100%', height: 'auto', marginTop: '16px' }} width={1024} height={744} decoding="async" loading="lazy" />
 
@@ -439,6 +452,6 @@ It has no tiles for app start, time to initial and full display, slow and frozen
 | Star a widget, reorder the dashboards, share a dashboard, remove a dashboard from a project | Members with write access to that project |
 | Create, import or install a dashboard, rename it, edit its widgets or its JSON, apply it to projects, delete it | Members whose organization role is not `readonly` |
 
-Write access to a project means any role but `readonly`, after per-project overrides. Showing a dashboard in a project also needs write access to that project, and so does removing it through **Apply to Projects**. A dashboard you create, install or import is shown in the current project, so it needs both.
+Project write access takes per-project overrides into account. Applying or removing a dashboard through **Apply to Projects** requires write access to each affected project. Creating, installing or importing a dashboard for the current project requires both organization and project write access.
 
-An AI agent can list and export dashboards with either edition of the CLI and MCP server. Issuing a share link and importing dashboards take the write edition, and importing also needs **Allow agent writes**. Everything else here is done on the Dashboards page. See [Agent Write Access](/learn/agent-write-access).
+Both CLI and MCP editions can list and export dashboards. Use the write edition to issue a share link or import a dashboard. Imports also require **Allow agent writes**. See [Agent Write Access](/learn/agent-write-access).

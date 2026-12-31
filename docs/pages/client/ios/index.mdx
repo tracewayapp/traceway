@@ -9,9 +9,9 @@ import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 <SetupSkillBanner note="It adds the Traceway iOS SDK and the symbol upload for release builds, and checks that data arrives." />
 
-Integrate Traceway into your iOS app with the [`traceway-ios`](https://github.com/tracewayapp/traceway-ios) Swift package. The SDK is built on the official OpenTelemetry Swift SDK ([`opentelemetry-swift`](https://github.com/open-telemetry/opentelemetry-swift)): crashes, errors, logs and request spans leave as OTLP/HTTP, performance metrics as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings, like the [browser SDK](/client/js-sdk), the [Flutter SDK](/client/flutter) and the [Android SDK](/client/android). Session replay records the view hierarchy as a wireframe that the dashboard plays with its rrweb player.
+Use the [`traceway-ios`](https://github.com/tracewayapp/traceway-ios) Swift package to capture errors, logs, network requests and performance metrics in your iOS app. Session replay shows the view hierarchy as a wireframe.
 
-These pages describe version 2.3.0. It needs a Traceway server that accepts iOS projects on its OTLP and OpAMP endpoints, as Traceway Cloud does; on an older self-hosted server stay on 0.1.x (see [Migrating from 0.1.x](#migrating-from-01x)).
+This guide covers SDK 2.3.0. To use it with Traceway, choose Traceway Cloud or a self-hosted server that accepts OTLP and [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for iOS projects. If your server is older, keep 0.1.x until you can upgrade it. See [Migrating from 0.1.x](#migrating-from-01x).
 
 ## Features
 
@@ -19,8 +19,8 @@ These pages describe version 2.3.0. It needs a Traceway server that accepts iOS 
 - Exit reasons: crashes MetricKit saw that the in-process handlers could not record, watchdog terminations (`0x8badf00d`), and a count of likely out-of-memory exits
 - App hangs as issues: a main thread blocked for 2 s is an `AppHang` issue with the main thread's stack, also when the hang ended the app
 - Log capture: what the app logs with `NSLog`, `os_log` and `Logger` (iOS 15+), and `print` output when you opt in
-- OpenTelemetry inside: every record is a log record or span made with `opentelemetry-swift` and leaves through its OTLP/HTTP exporters
-- A ring buffer on the device: logs, requests, screens, taps and custom events are uploaded only when something goes wrong
+- Logs, spans and metrics sent over OTLP/HTTP using [OpenTelemetry Swift](https://github.com/open-telemetry/opentelemetry-swift)
+- A local buffer for recent logs, requests, navigation, taps and custom events. By default, an error triggers an upload. You can also request a capture or configure other triggers.
 - Remote config over OpAMP: signal modes, sample rates, triggers and captures from the project's **Data Collection** page, or the same settings in the app with `collection:`
 - Captures on demand, from the dashboard or from a recording trigger on the device (a journey of taps, screens and log lines)
 - Wireframe session replay of UIKit and SwiftUI screens, with pictures of image views when the image policy allows them
@@ -29,7 +29,7 @@ These pages describe version 2.3.0. It needs a Traceway server that accepts iOS 
 - App performance metrics: start, screen display times, slow and frozen frames, hangs, crashes, watchdog terminations, likely out-of-memory exits, sessions, users, memory and requests, aggregated on the device; they fill the project's **Mobile Performance** dashboard
 - Network requests as client spans with the official URLSession instrumentation, and W3C `traceparent` propagation to your backend
 - Any OpenTelemetry backend: logs, spans and metrics to an OTLP/HTTP receiver, next to Traceway or without it
-- Crash safe: nothing the SDK does can take the app down
+- [Error handling](#crash-safety) that keeps your app’s own exception handlers in place
 
 ## Requirements
 
@@ -118,11 +118,12 @@ func application(
 }
 ```
 
-UIKit view controllers are recorded as screens with no code. A SwiftUI app records no screens by itself: add [`.tracewayScreen("/home")`](#naming-screens) to each screen's root view, or call `Traceway.recordNavigation` from your router. Without it, its issues carry no screen. To choose what replay records and hides, see [Configure Session Capture](/client/ios/session-capture).
+The SDK automatically records UIKit view controllers as screens. For SwiftUI, add [`.tracewayScreen("/home")`](#naming-screens) to each screen's root view or call `Traceway.recordNavigation` from your router. Otherwise, issues in SwiftUI won't include a screen name. See [Configure Session Capture](/client/ios/session-capture) to choose what replay records and hides.
 
 - The data goes to Traceway Cloud (`https://cloud.tracewayapp.com`). For a self-hosted server, pass its URL too: `baseUrl: info?["TracewayURL"] as? String ?? ""`, with a `TRACEWAY_URL = https:/$()/traceway.mycompany.com` line in the `.xcconfig` and `<key>TracewayURL</key><string>$(TRACEWAY_URL)</string>` in `Info.plist`. A `baseUrl` without a scheme gets `https://`, and a blank one is Traceway Cloud.
 - Settings the SDK cannot use do not take the app down: `Traceway.initialize` returns `nil`, logs one `[Traceway] not started: …` line saying why (an empty token, a URL that is not HTTP(S)), and the app runs without the SDK. Without any token it can run [standalone](#standalone-without-a-traceway-server), sending only to another OpenTelemetry provider.
-- `initialize` does not hold up the launch. On the calling thread it installs the crash and exception handlers and the UIKit hooks, and makes the tracer; then it returns. Reading the SDK's state and what earlier runs left (their crashes, a fatal hang, unsent records) and setting up the uploads happen on the SDK's own queue. What the app records right after `initialize` is handled after that start, in order, so nothing is lost; `Traceway.tracer` and interactions work right away. `Traceway.currentSessionId` and `Traceway.instanceId` are the only calls that wait for the start, and only when they are read before it is done.
+- `initialize` installs the crash and exception handlers, UIKit hooks and tracer before returning. You can use `Traceway.tracer` and start interactions immediately.
+- The SDK restores state, reads reports from previous runs and prepares uploads on its own queue. It processes events recorded during startup in order. Reading `Traceway.currentSessionId` or `Traceway.instanceId` during startup waits for that work to finish.
 - To send logs, traces and metrics to another OpenTelemetry provider as well, or only there, see [Send telemetry to another OpenTelemetry provider](#send-telemetry-to-another-opentelemetry-provider).
 
 **Check it**: run the app with `TracewayOptions(debug: true)` and call `Traceway.captureMessage("Traceway works")`. It shows under **Issues** within seconds, and the Xcode console logs `[Traceway] started (2.3.0) for https://cloud.tracewayapp.com: …`. Without `debug`, the console still says when the token is rejected, when the server does not take iOS 2.x telemetry, and when a call came before `initialize`.
@@ -154,7 +155,17 @@ Both are issues (signals `errors` and `messages`) and stream at once. An excepti
 
 Identical errors within a second collapse into one, and at most 60 errors a minute are sent; the next one carries `traceway.error.suppressed_count`.
 
-By default, network failures are not reported: the `NSURLErrorDomain` errors -1001 (timed out), -1003 (cannot find host), -1004 (cannot connect to host), -1005 (network connection lost) and -1009 (not connected to the internet), "The network connection was lost", "The Internet connection appears to be offline", a timeout (`/timeout/i`) or a 4xx status (`/status code (of )?4\d{2}/`, `/failed: 4\d{2}/`). `ignoreErrors` replaces that list (`nil`, the default, keeps it; the list is `TracewayOptions.defaultIgnoreErrors`), so add to the defaults to keep them. Each entry is a `TracewayErrorPattern`: a string literal (or `.contains(_:)`) matches if it occurs in the first line of the error's `Type: message` (an `NSError` is `NSURLErrorDomain: The request timed out. (code -1001)`), and `.regex(_:)`, which takes an `NSRegularExpression` or a pattern string, if it finds a match in that line; the stack is never matched. An empty list reports everything. `beforeCapture` sees every exception and message that is not ignored and returns `false` to drop it; a callback that throws is logged in debug and the record is kept.
+By default, `TracewayOptions.defaultIgnoreErrors` filters out these common network failures.
+
+- `NSURLErrorDomain` errors for a timeout (-1001), unknown host (-1003), connection failure (-1004), lost connection (-1005) or offline device (-1009).
+- Messages containing “The network connection was lost” or “The Internet connection appears to be offline”.
+- Messages matching `/timeout/i`, `/status code (of )?4\d{2}/` or `/failed: 4\d{2}/`.
+
+Leave `ignoreErrors` as `nil` to keep the defaults. Passing a list replaces them. To add a filter, append it to the defaults. An empty list disables this filter.
+
+Each `TracewayErrorPattern` checks only the first line of `Type: message`. A string literal or `.contains(_:)` matches a substring. Use `.regex(_:)` for a pattern string or an `NSRegularExpression`. For example, an `NSError` can appear as `NSURLErrorDomain: The request timed out. (code -1001)`.
+
+`beforeCapture` receives the remaining exceptions and messages. Return `false` to drop a record. If the callback throws, the SDK keeps the record and logs the callback error in debug mode.
 
 ```swift
 TracewayOptions(
@@ -179,7 +190,13 @@ A log line is an OpenTelemetry log record without an event name (signal `console
 
 #### Automatic log capture
 
-On iOS 15 and later the SDK also reads what the app itself logs through the unified log (`NSLog`, `os_log`, `Logger`), with `OSLogStore(scope: .currentProcessIdentifier)`: every minute, when the app goes to the background (it may be killed there), and right before an exception is recorded, so the lines just before it are among its breadcrumbs (a `captureMessage` is not a failure and does not wait for a read). An exception waits at most half a second for that read, and exceptions captured while a read runs share it; lines found later still go out as breadcrumbs. Each line is a console record with `log.source: oslog`, its level as severity (`debug`, `info` for info and notice, `error`, `fatal` for a fault) and `oslog.subsystem` / `oslog.category` when set. The system frameworks' entries (`com.apple.*` subsystems) and the SDK's own lines are left out; a line keeps at most 16 KiB, a read at most the newest 1,000 lines, and both limits hold while the log is read, so a burst never sits in memory whole.
+On iOS 15 and later, Traceway reads your app’s unified log (`NSLog`, `os_log` and `Logger`) through `OSLogStore(scope: .currentProcessIdentifier)`. It checks every minute, when the app enters the background and before recording an exception.
+
+An exception waits up to half a second for recent log lines. Concurrent exceptions share the same read. Later lines still appear as breadcrumbs. `captureMessage` doesn’t wait for a read.
+
+- Each console record includes `log.source: oslog` and, when available, `oslog.subsystem` and `oslog.category`.
+- Debug and error keep their severity. Info and notice become `info`, and a fault becomes `fatal`.
+- A read keeps up to 1,000 of the newest lines, with a limit of 16 KiB per line. Traceway excludes its own logs and `com.apple.*` subsystems.
 
 `print` does not reach the unified log. With `captureStdout: true` the SDK tees standard output and standard error: file descriptors 1 and 2 point at a pipe, a thread of the SDK writes every byte to the original destination first and then records each line (`log.source: stdout`, severity `info`; `stderr`, severity `error`). It never holds the writer up: lines wait on a queue of their own, at most 1,000 at a time, and past that they are dropped (never the bytes). It is off by default, because it redirects the process's descriptors, and standard output becomes line buffered.
 
@@ -265,7 +282,9 @@ The signal names, modes, triggers and limits are the browser, Flutter and Androi
 
 ## Remote config
 
-The SDK polls the server over OpAMP (plain HTTP, protobuf): at start, at the interval the server sets (5 minutes by default, 60 seconds while a capture targets the device), when the app returns to the foreground, and about 2 seconds after `Traceway.setAttribute` or a new session, so a rule targeting an attribute applies soon. It applies the collection settings you define under **Data Collection** in the project's sidebar: signal modes and sample rates, buffer sizes, replay settings (`replay.mode`, `replay.sessionSampleRate`, `replay.maskAllInputs`, `replay.images`), metrics settings, extra triggers (for example "flush when `checkout_failed` happens twice in a minute") and on-demand captures of one user or device. [Configure Session Capture](/client/ios/session-capture) walks through the rule editor; [Remote SDK Config](/learn/remote-config/setup) explains the whole feature.
+Open **Data Collection** to choose which signals to send, set sample rates and buffer sizes, configure metrics and adjust replay settings (mode, sampling, input masking and images). You can also set upload triggers or start a capture for one user or device. See [Configure Session Capture](/client/ios/session-capture) for a walkthrough and [Remote SDK Config](/learn/remote-config/setup) for the full setup.
+
+The SDK checks for settings over OpAMP at startup and every five minutes by default. While a capture targets the device, the interval drops to 60 seconds. Starting a session or calling `Traceway.setAttribute` schedules a check about two seconds later. It also polls when the app returns to the foreground.
 
 - The `capture*` options (`captureMetrics` included), `screenCapture`, `replayImages` and `sessions` are **ceilings**. Remote settings can lower what is collected but never raise it: with `captureNetwork: false` no rule can turn network capture on, and without `screenCapture: true` nothing is recorded. `sampleRate`, `baselineSampleRate` and `recordAllSessions` are defaults: a rule can change them in either direction.
 - The last applied settings are cached, so they are in effect from the first moment of the next start.
@@ -328,7 +347,9 @@ The step format is the browser SDK's, so the dashboard builds and validates both
 
 ### Naming views
 
-A click step takes a selector in CSS syntax. When a finger lifts, the SDK finds the view it touched: the view UIKit's hit-testing returns, and below it the topmost visible subview under the finger, because labels and image views do not take touches but are what a user sees and taps. It takes the chain from that view up to its window and runs the selector over the chain. A tap matches when the view under the finger or any of its superviews matches, the way a browser click matches its target or an ancestor. A tap is a finger that lifts within 10 points of where it went down and before 500 ms, the long-press duration, so a long press is not a tap.
+A click step uses a CSS selector. The SDK starts from the view UIKit returns for the touch, then looks for the topmost visible subview under the finger. That lets you match a label or image even when it doesn’t handle touches itself. The selector can match that view or any superview up to the window.
+
+A tap ends within 10 points of its starting position in under 500 ms. A long press doesn’t count.
 
 Each part of the syntax reads one property of a view:
 
@@ -372,7 +393,19 @@ The rules the dashboard and the SDK both apply:
 - **SwiftUI** draws its controls without views of their own, and `.accessibilityIdentifier` on a SwiftUI view cannot be read: name them with `.tracewayIdentifier(_:)`. A tap inside a view named so is recorded as `#pay` (the innermost named view under the finger wins), and `#pay` or `[identifier="pay"]` match it. Without it, a tap on a SwiftUI control names the hosting view. The marker costs nothing until one exists. UIKit views inside SwiftUI (`UIViewRepresentable`) are views like any other.
 - `captureUserActions: false` turns taps off, and click steps with them.
 
-You rarely write a selector by hand. Every tap is recorded as `browser.user_action.click` with the selector of the view that handled it (`browser.css_selector`), and the **Actions** list of a session shows it, for example `UIButton#pay` or `UIButton[text="Pay now"]`. Copy it into a click step as it is: the SDK only records a selector it has checked against the tapped view. The view that handled the tap is the nearest control above the finger (a `UIControl`, a table or collection view cell, or a view with its own tap or long-press gesture recognizer; a view controller's root view does not count), else the nearest label or image view, else the view under the finger. Its selector is the first of these that exists and matches: an `accessibilityIdentifier` (its own, a wrapper's up to six levels above, or one inside it), its `tag`, the text it shows (up to 40 characters), its label, a role, the class with the nearest identified superview in front (`#cart UIButton`), and the class alone. The record also carries `browser.tag_name`, `app.widget.name` (the class), `app.widget.id`, `app.widget.text`, `app.widget.label`, `app.screen.coordinate.x`, `app.screen.coordinate.y` and `app.screen.name`. The text and the label of a view inside a [privacy mask](#privacy-masks), or of a secure text field, are never sent, and a mask identifier (`traceway-mask`, `traceway-blank`) never names a view.
+**Copy a selector from a session.** Open **Actions**, find the tap and copy its selector into a click step. For example, you might see `UIButton#pay` or `UIButton[text="Pay now"]`. The SDK checks that the selector matches the tapped control before saving it as `browser.css_selector` on the `browser.user_action.click` event.
+
+iOS looks for the nearest `UIControl`, table or collection cell, or view with a tap or long-press recognizer. It skips a view controller's root view when looking for recognizers. If it finds no control, it tries the nearest label or image, then the view under the tap.
+
+The SDK tries the following selectors in order.
+
+1. An `accessibilityIdentifier` on the control, a wrapper up to six levels above it or a view inside it.
+2. A `tag`, visible text (up to 40 characters), label or role.
+3. The class under the nearest identified superview (`#cart UIButton`), then the class alone.
+
+[Masked views](#privacy-masks) and secure text fields contribute no text or label. The SDK excludes the mask identifiers `traceway-mask` and `traceway-blank` from selectors.
+
+Other tap attributes include `browser.tag_name`, `app.widget.name`, `app.widget.id`, `app.widget.text`, `app.widget.label`, `app.screen.coordinate.x`, `app.screen.coordinate.y` and `app.screen.name`.
 
 ### Naming screens
 
@@ -428,10 +461,12 @@ TracewayOptions(screenCapture: true)
 
 ### Wireframe
 
-When something on screen may have changed, at most `fps` times a second (5 by default and at most), the SDK walks the app's windows at the end of a run-loop pass and turns what they show into HTML: views with their background colors, gradients, corners, borders, shadows, opacity, clipping, transforms and scroll positions; labels with their font size, weight, style and color, alignment, line breaking, and rich text runs; buttons, text fields and text views; and switches, sliders, segmented controls, steppers, progress views, page controls and activity indicators drawn from their state. SF Symbols and template images keep their shape, monochrome symbols in their tint and palette or multicolor symbols in their own colors. iOS 26's Liquid Glass bars, buttons, alerts and sheets are drawn as frosted shapes. What changes from one frame to the next becomes an rrweb mutation, and a frame is kept only when the screen changed.
+At the end of a run-loop pass, the SDK reads the app's windows and translates the view hierarchy into HTML. It keeps a frame only if something changed. rrweb records the differences between frames.
 
-- **Small and cheap.** No screen pixels are read: a clip or segment is JSON, from a few kilobytes for a simple screen to tens of kilobytes for a busy one, gzipped for the upload, plus the pictures when the [image policy](#images) includes them, and the walk runs on the main thread only to read properties UIKit already holds.
-- **Paced.** The walk is the only part on the main thread; the diff, the rrweb events, the pictures' encoding and the segments are made off it. A walk starts only while the walks of the last second took under 100 ms of the main thread, one walk reads at most 3,000 views, and a walk that still took longer is paid back before the next (a 300 ms walk is followed by 3 seconds without one). A capture that falls behind, or a tick that comes while one is still being processed, is dropped and doubles the interval, down to one capture a second, and captures that keep up bring it back. A screen appearing, a pause in typing (300 ms) and a scroll coming to rest get a capture at once, whatever the pace. Session events report `traceway.replay.capture_rate` (the median captures a second over the seconds the screen changed) and `traceway.replay.dropped_captures`.
+The replay preserves view styling, transforms, clipping and scroll positions. It shows rich text, buttons, input fields and the state of controls such as sliders, switches and progress indicators. SF Symbols and template images keep their shape and tint or palette. Liquid Glass controls appear as frosted shapes.
+
+- **Size.** A clip or segment usually takes a few to tens of kilobytes of JSON, plus any [images](#images). The SDK compresses it with gzip before uploading.
+- **Capture rate.** The SDK reads up to 3,000 views per frame on the main thread. It compares frames, encodes images and builds segments in the background. [The recorder slows down](/client/ios/session-capture#step-1-turn-on-replay-and-set-the-limits-in-the-app) if it falls behind and prioritizes a capture when a screen opens, scrolling stops or typing pauses for 300 ms.
 - **Not pixel-exact.** Text is drawn in the browser's system font. Pictures follow the [image policy](#images). Views that draw themselves in `draw(_:)` are dashed outlines, and web views, maps, `AVPlayer` views, camera and Metal views are labeled placeholders.
 - **SwiftUI** draws most of its content without views of its own. Its colors, shapes, gradients and symbols are recorded from its layers, and UIKit controls it hosts (a `Toggle`'s switch) as UIKit. Its text is readable only through accessibility, which iOS fills in while an assistive technology such as VoiceOver runs. Otherwise each `Text` is a neutral bar where its lines are, the way masked text would be.
 - **Keyboard.** The on-screen keyboard is a neutral "Keyboard" box where the keyboard is, never its keys.
@@ -439,24 +474,11 @@ When something on screen may have changed, at most `fps` times a second (5 by de
 
 ### Images
 
-The pictures `UIImageView`s show, and the image layers SwiftUI uses for photos, can be part of the replay. The `replay.images` setting of the [collection settings](/learn/remote-config/reference#replay) chooses when, and `TracewayOptions.replayImages` caps it:
+Replay can include images from `UIImageView` and SwiftUI photo layers. By default, the SDK copies them on unmetered connections. Cellular data, a personal hotspot and Low Data Mode count as metered.
 
-| `replay.images`  | Pictures                                                                      |
-| ---------------- | ----------------------------------------------------------------------------- |
-| `off`            | never: images are placeholders                                                |
-| `wifi` (default) | on an unmetered connection: not cellular, a personal hotspot or Low Data Mode |
-| `always`         | on any connection                                                             |
+Set `replayImages: .off` to keep photos out of every wireframe, even if a [Data Collection rule](/learn/remote-config/reference#replay) enables them. SF Symbols and template images keep their shape. Use a [privacy mask](#privacy-masks) to hide sensitive content.
 
-- The lower of the setting and `replayImages` (`.always` by default) applies, in the order `off`, `wifi`, `always`, so `replayImages: .off` keeps every image a placeholder whatever a rule says. Set the setting under **More settings** on a rule's **What to record** step, or in `collection` (`"replay": ["images": "always"]`).
-- `wifi` asks `NWPathMonitor`: a path that is satisfied and neither expensive nor constrained is unmetered. The connection is checked for each frame, so a picture recorded on Wi‑Fi stays in its clip. Only pictures follow the connection: everything else the SDK uploads (issues, logs, spans, metrics, the replay's wireframe, the config poll) goes out on any connection, cellular and Low Data Mode included.
-- A change to a stricter value (`always` to `wifi` or `off`, `wifi` to `off`) drops the frames the device holds and the clips it has not uploaded yet, and captures the screen again, so no picture recorded under the old value goes up after the change. A looser value drops nothing.
-- What is recorded is the bitmap the view shows, never a screenshot of the window, never anything under a [mask](#privacy-masks). SF Symbols and template images keep their shape either way.
-- Each picture is downscaled to its displayed size (one pixel per point): an opaque picture as JPEG at quality 0.45, at most 384 pixels a side; one with see-through pixels always as PNG (a JPEG would replay it as a black or white box), at most 192 pixels a side. One over 48 KiB is tried once at half size, then dropped.
-- A picture seen for the first time is encoded off the main thread: the frame that first shows it has the placeholder, a later one the picture. The same picture in many cells is sent once. The recorder keeps up to 128 pictures; a new one past that replaces the one shown longest ago. A session uploads at most 4 MiB of pictures, each counted once when a clip or segment that carries it is first uploaded; past that, placeholders. A picture is sent again in every clip and segment that shows it, within the 128 KiB a clip allows and the 50 MiB a session uploads.
-
-Each clip or streamed segment allows up to 128 KiB of embedded raster image data, glyphs included, counting base64 URLs each time they appear in snapshots or updates. Where a streamed segment would pass the limit (a grid being scrolled), it ends at that frame, and the next segment, with its own allowance, starts there, so the pictures keep showing. A clip that still exceeds the limit (a single screen with more pictures than that) keeps the layout, text and taps, with placeholders for its pictures.
-
-Session records carry `traceway.replay.images` (the policy in effect when the session started) and `traceway.replay.image_bytes`.
+See [image settings and size limits](/client/ios/session-capture#step-3-choose-whether-replays-show-images) for examples and how the recorder handles image-heavy screens.
 
 ### Privacy masks
 
@@ -672,11 +694,18 @@ With `captureExitReasons` (on by default) the SDK also learns how earlier runs e
 
 ### App hangs
 
-The watchdog behind `app.hang` also reports hangs as issues (`captureAppHangs`, on by default). When the main thread has not answered for `appHangThresholdMs` (2 s), the watchdog's thread suspends it, reads its registers, walks its frame records (at most 128, each read checked to lie on the main thread's stack) and resumes it at once; nothing is allocated or locked while it is suspended. When the main thread answers again, the hang is one issue of type `AppHang`, `Main thread blocked for 3.2 s`, with those frames (symbolicated like crashes), the screen it happened on and `app.hang.fatal: false`. While the main thread is blocked the hang is kept on disk: if the app is killed during it (by the user or the system's watchdog), the next start reports it with `app.hang.fatal: true` and `Main thread blocked for at least 12.3 s`. Hangs in the background or while a debugger is attached are not reported (unless `reportHangsInDebug`). `ignoreErrors` and `beforeCapture` see `AppHang` issues like other exceptions.
+With `captureAppHangs` on (the default), a foreground app reports an `AppHang` issue when the main thread stops responding for `appHangThresholdMs` (two seconds by default). To include hangs while a debugger is attached, set `reportHangsInDebug`.
+
+The watchdog briefly suspends the main thread to read up to 128 stack frames, resumes it and saves the hang to disk. Traceway symbolicates the frames the same way it handles a crash.
+
+- **The app recovers.** The SDK reports the screen, stack and duration with `app.hang.fatal: false`.
+- **The app exits during the hang.** At the next launch, the SDK reports `app.hang.fatal: true` and the minimum known duration, such as `Main thread blocked for at least 12.3 s`.
+
+`ignoreErrors` and `beforeCapture` apply to hang issues just as they do to other exceptions.
 
 ### Crash safety
 
-The SDK itself never takes the app down. Its sources keep no traps (`try!`, force unwraps, unchecked conversions of numbers it is sent), the values it hands Foundation are checked first, and what fails inside it (the network, the server's settings, a callback of yours) is contained while the app's own operation goes on. The crashes of the app itself still reach the crash handlers that were there before, once.
+The SDK validates incoming settings and handles failures such as a network error or a throwing callback internally. If the app crashes, Traceway passes the crash to the previously installed handlers.
 
 ## What gets captured automatically
 
@@ -725,7 +754,7 @@ The package is built with Swift 6.3 (Xcode 26.4 or later). For Flutter apps, use
 The API has the names of the [browser](/client/js-sdk), [Flutter](/client/flutter) and [Android](/client/android) SDKs. Where iOS differs, it is for these reasons:
 
 - **Start**: `Traceway.initialize(token:baseUrl:options:)` instead of `init`, because Swift reserves `Traceway.init(…)` for initializers: a static method cannot be called that way. `token` and `baseUrl` (Traceway Cloud by default) are named as on the other SDKs, and are parameters as on Flutter (the browser and Android take them in the options). It returns the `TracewayClient`, or `nil` when the settings are invalid (logged, not thrown); without a token it starts standalone. Flutter starts with `Traceway.run`, Android and the browser with `init`.
-- **Frame rate**: at most 5 captures a second (`fps`, 5 by default, 1 to 5), and only when the screen may have changed, by the capture rules every Traceway mobile SDK follows. A screen appearing, a pause in typing and a scroll coming to rest get a capture at once, whatever the pace. The wireframe walk runs on the main thread, so the walks take at most 100 ms of it a second, and a walk that took longer is paid back before the next one.
+- **Frame rate.** Set `fps` from 1 to 5 (default 5). A [wireframe](#wireframe) records changes only. A slow read can delay the next frame.
 - **Masks** belong to views: `UIView.tracewayMask` in UIKit and the `.tracewayMask(_:)` modifier in SwiftUI. The marker that needs no code is a UIKit view's `accessibilityIdentifier` (`"traceway-mask"`, `"traceway-blank"`), where the browser uses CSS classes, Flutter a `ValueKey` and Android `android:tag` / `testTag`; it works for UIKit views only. The mask colors are `UIColor`s.
 - **Seconds**: `flush(timeout:)` waits at most `timeout` seconds (`TimeInterval`, the Swift idiom; 10 by default, as on Android), where the browser, Flutter and Android take milliseconds. On the main thread it waits at most 2 seconds whatever the timeout, as on Android: a longer block is a hang the system may end the app for.
 - **Exit reasons** come from MetricKit and a next-launch heuristic, where Android reads `ApplicationExitInfo`: a crash MetricKit saw is a `NativeCrash` issue only when the signal handler did not record it, a watchdog termination is `WatchdogTermination` (Android's ANR is `ApplicationNotResponding`), and out-of-memory exits are a heuristic count (`app.oom`) because iOS reports none.
@@ -776,7 +805,10 @@ The wireframe replay records what the screen shows (text fields are masked); mas
 ## Upgrading from 2.0
 
 - **Start with a token**: `Traceway.initialize(token: "YOUR_TOKEN", options: …)`, with `baseUrl: "https://traceway.mycompany.com"` only for a self-hosted server; Traceway Cloud (`https://cloud.tracewayapp.com`) is the default. Keep the token in an `.xcconfig` file, as in [Quick start](#quick-start).
-- **Connection strings still work**: `Traceway.initialize(connectionString: "YOUR_TOKEN@https://cloud.tracewayapp.com/api/report")` is deprecated and logs one warning per process naming the new form, and so is `Traceway.start(connectionString:options:)`. Every form of an old string is read the way the other Traceway SDKs read it: whitespace around it trimmed, split at the first `@` into the token and the server, `https://` added when there is no scheme (`http://` for `localhost`, `127.0.0.1`, `10.0.2.2` and `[::1]`), a query, fragment and trailing slashes dropped, then an `/api/report` or `/api` at the end. `token@cloud.tracewayapp.com/api/report` starts exactly like `initialize(token: "token")`. A string it cannot read (no token, no HTTP(S) URL) logs one line and the SDK stays off; nothing throws.
+- **Legacy connection strings.** `Traceway.initialize(connectionString:)` and `Traceway.start(connectionString:options:)` still work and log a deprecation warning once per process. For example, replace `Traceway.initialize(connectionString: "YOUR_TOKEN@cloud.tracewayapp.com/api/report")` with `Traceway.initialize(token: "YOUR_TOKEN")`.
+  - The SDK trims whitespace, splits at the first `@` and removes query strings, fragments, trailing slashes and a final `/api/report` or `/api`.
+  - If the URL omits the scheme, the SDK uses HTTPS. It uses HTTP for `localhost`, `127.0.0.1`, `10.0.2.2` and `[::1]`.
+  - A missing token or invalid server URL leaves the SDK off and logs the reason.
 - **No `/api/report`**: nothing in the SDK calls the old report endpoint, whatever URL it is given.
 - **`TracewayOptions`**: `reportHangsInDebug` now comes after `appHangThresholdMs`, as on Android; `beforeCapture` is `@Sendable`.
 - **OpenTelemetry**: Traceway no longer becomes the global OpenTelemetry provider when the app has none; make spans with `Traceway.tracer`.

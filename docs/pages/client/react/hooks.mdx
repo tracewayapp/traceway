@@ -180,7 +180,11 @@ function OrderPage() {
 }
 ```
 
-The name applies to the current view and is cleared by the next route change, so each routed component names its own. The same template names the screen (`app.screen.name`) on the exceptions, log lines and clicks of that view. Going from one page of a route to another (`/orders/8841` to `/orders/8842`) usually keeps the component mounted, and the second page is then not named again: where the router is not read from the page, prefer the path-and-params form above, which names every page. Pass `null` to name nothing. With no router and no name the SDK replaces id-like path segments itself (`/orders/8841` becomes `/orders/:id`).
+The template sets `app.screen.name` on exceptions, logs and clicks for this view. The SDK clears it on navigation.
+
+When the user goes from `/orders/8841` to `/orders/8842`, React may reuse the same component. A fixed template in that component won't run the hook's effect again. If the SDK can't read your router, pass the path and parameters as shown above so the hook names both views.
+
+Pass `null` to leave the name to the router. Without either name, the SDK groups paths automatically, for example `/orders/8841` under `/orders/:id`.
 
 ## useTracewayAttributes
 

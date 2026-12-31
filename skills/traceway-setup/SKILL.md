@@ -139,7 +139,13 @@ Each confirmed row must also settle what Step 3's plan file needs:
   | React Native (Expo) | `.env.local` | `EXPO_PUBLIC_TRACEWAY_TOKEN` | `process.env` |
 
   On a server other than Traceway Cloud the apply step also writes the server URL into the same file, under `urlEnvVar` (default: `envVar` with `TOKEN` replaced by `URL`, so `VITE_TRACEWAY_TOKEN` gets `VITE_TRACEWAY_URL`); on Cloud new files need only the token, and a URL already present in the file is reset to Cloud. Leave `envFormat` out: `"connectionString"` is the deprecated 1.x form (`envVar` holds `<token>@<server>/api/report` and no URL variable is written), kept so old plans still validate and for an app that stays on `@tracewayapp/react-native` 1.x or 2.0.
-- The **upload token**, for projects whose release build uploads source maps, Flutter symbols, Android mappings or iOS dSYMs. Traceway creates one for every React, Svelte, Vue.js, jQuery, Flutter, Android and iOS project (none for OpenTelemetry or React Native). Add `uploadTokenEnvFile` and/or `uploadTokenEnvVar` only when a local build step will read it from a file; otherwise leave both out and the user copies it from the project's Connection page into the CI secret store. The file must be untracked and must not reach the shipped app: browsers a separate file such as `web/.env.sourcemaps`; Flutter a separate `.env.symbols`, never the `.env` the build passes to `--dart-define-from-file`; Android `local.properties` (the Gradle plugin reads it there); iOS the untracked `Traceway.xcconfig` itself (Xcode hands its settings to the dSYM upload script, and `Info.plist` does not reference the token), never a committed `.xcconfig`. The default variable is `TRACEWAY_SOURCEMAP_TOKEN` for browsers and `TRACEWAY_UPLOAD_TOKEN` for Flutter, Android and iOS, the names the upload tools read; a public prefix such as `VITE_` is refused. The platform files say how each upload step reads it.
+- **Upload tokens** belong in CI. The runtime project token sends telemetry. Use the same project's upload token to send JavaScript source maps or mobile symbols.
+  - New browser, Flutter, Android and iOS projects get an upload token automatically.
+  - To upload source maps for a Node.js or Next.js backend, open the OpenTelemetry project's **Connection > Manual > Node.js > Source Map Upload**. React Native projects show **Source Map Upload** directly under **Manual**. Select **Generate Upload Token** only if the project has none. Keep the server and browser uploads separate.
+
+  Set `uploadTokenEnvFile` or `uploadTokenEnvVar` only if a local build step reads an existing token from a file. These fields cannot create a token. Use `TRACEWAY_SOURCEMAP_TOKEN` for JavaScript and `TRACEWAY_UPLOAD_TOKEN` for Flutter, Android and iOS. Never add a public prefix such as `VITE_`.
+
+  Keep the file untracked and out of the shipped application. Use a separate file such as `web/.env.sourcemaps` for browsers or `.env.symbols` for Flutter. Never pass the upload token to `--dart-define-from-file`. For Android use `local.properties`. For iOS use an untracked `Traceway.xcconfig` and keep the token out of `Info.plist`. Follow each platform guide for the build step.
 - The **deployment placement**, from Step 1's deployment analysis: when the credential cannot be hardcoded into the repository because of how the component is deployed (Vercel/Fly/K8s/CI-injected env, secret managers), add a `deployment` block with the platform name and the exact command or UI path, using the literal placeholder `<token>` for the value (and `<url>` for the server URL). The website substitutes the real values after approval; never put real tokens in the plan. A mobile app built in CI usually gets both: an `envFile` for local builds and a `deployment` block for the CI secret.
 
 Do not modify code until the user confirms this map.
@@ -181,34 +187,29 @@ The same shape in every language:
 3. Set `service.name` (becomes the Server Name in Traceway) and `service.version` (enables release comparison) on the resource.
 4. Verify endpoint grouping before anything else.
 
-### Three rules that are not negotiable
+### Three checks for backend instrumentation
 
-1. **Endpoints MUST arrive parametrized.** `http.route` must be the route pattern (`/api/users/:id`), never the concrete URL. Traceway uses the value as-is, but only when it starts with `/`: a route *name* like `app_user_show` is discarded exactly like a missing value. With no usable route it falls back to `url.path`, and the Endpoints page explodes into one row per unique URL.
-2. **Background work MUST use `SpanKind.CONSUMER`.** A root span with the default `INTERNAL` kind and no HTTP attributes is silently dropped (exceptions recorded on it still reach Issues, but the task run itself is lost).
-3. **The exporter MUST use an OpenTelemetry project's token.** If OTLP arrives with a browser or mobile project's token (framework React, Svelte, Vue.js, jQuery, Flutter, Android, iOS, or React Native), Traceway keeps the Issues and stores the spans as plain spans, but creates no endpoint, task, or AI trace from them. The symptom is "errors appear but the Endpoints page is empty", and the cause is almost always two projects whose tokens got swapped.
+1. **Set `http.route` to the route pattern**, such as `/api/users/:id`. Traceway ignores route names like `app_user_show` that lack a leading slash. Falling back to `url.path` can create a separate endpoint for every user ID.
+2. **Use `SpanKind.CONSUMER` for background jobs.** A plain `INTERNAL` span is visible in **Traces**. The consumer kind also lists the run under **Tasks**.
+3. **Use an OpenTelemetry project's token.** Browser and mobile projects store spans and exceptions without creating endpoints, tasks or AI traces. Check the token if server errors appear without their requests.
 
 ### How Traceway classifies spans
 
-The rules are evaluated in this order and the first match wins.
+Traceway stores each accepted span. In a backend project the first matching rule determines which other page lists the work.
 
-| # | Span | Condition | Becomes |
-|---|---|---|---|
-| 1 | Any span | `SpanKind = INTERNAL` **and** carries `exception.*` attributes | **Issue.** Never promoted, even with HTTP or `gen_ai.*` attributes present. A child span keeps its ordinary Span row, a root span gets only the Issue |
-| 2 | Root span, or a span whose parent is not in the same export batch | `SpanKind = SERVER` or `INTERNAL` with HTTP attributes | **Endpoint** |
-| 3 | Any span | `SpanKind = CONSUMER` | **Task** |
-| 4 | Root span | `SpanKind = INTERNAL` with a `console.command` attribute | **Task** (CLI command) |
-| 5 | Any span | OpenInference kind `LLM`, or any `gen_ai.*` attribute without an OpenInference kind | **AI Trace** |
-| 6 | Non-root span | Has a parent span id | **Span** (child) |
-| 7 | Root span | Nothing above matched | **Dropped** (exceptions recorded on it still become Issues, unlinked) |
+| Span | Also appears under |
+|---|---|
+| `INTERNAL` with a nonempty `exception.type`, `exception.message` or `exception.stacktrace` span attribute | **Issues** only |
+| HTTP `SERVER` span at a service entry point, or a root `INTERNAL` span with HTTP attributes | **Endpoints** |
+| `CONSUMER`, including a child span | **Tasks** |
+| Root `INTERNAL` span with a nonempty `console.command` attribute | **Tasks** |
+| OpenInference kind `LLM`, or any `gen_ai.*` attribute if the OpenInference kind is absent or empty | **AI Traces** |
 
-Because the order is fixed, a `CONSUMER` span carrying `gen_ai.*` is a Task, and a `SERVER` request span carrying `gen_ai.*` is an Endpoint. Put the model call on its own child span (Step 6).
+A nested HTTP `SERVER` span under a local HTTP server span usually represents the same request. A missing or remote parent can make it a separate endpoint. A 404 without a matched route, or with a catch-all like `/` or `/*`, is grouped under `UNMATCHED`.
 
-Two more rules that do not depend on span kind:
+Record exceptions as `exception` events on any span. This creates an **Issue** without changing how the span is classified. Give each model call its own child span so it appears in **AI Traces** even when the parent is a request or task.
 
-- An `exception` event, or `exception.*` attributes, on any span produces an **Issue**, whatever the span itself became.
-- An endpoint that returns **404** with no real route matched (`http.route` missing, or a catch-all like `/`, `/*`) is renamed to the literal endpoint `UNMATCHED`, so bot scans and typo'd URLs collapse into one row. A concrete matched route returning 404 keeps its own name.
-
-For the exact rules, endpoint naming, metric conversion, and the remaining quirks, read `data-model.md` in this skill directory. It is the authoritative reference.
+See [data-model.md](data-model.md) for the full rules, endpoint naming and metric conversion.
 
 ### Exporter configuration
 
@@ -438,12 +439,9 @@ There is no separate Traceway Go SDK. It was retired, and Go instruments with `o
 
 ## Step 5: Background Tasks (Boundaries and Labeling)
 
-If "Analyze the Architecture" found background work, instrument it as Tasks. The rules:
-
-- **Boundary: one Task = one execution of a unit of background work.** A whole cron job run is one task. One queue message or job is one task. One CLI command invocation is one task. Per-item work inside a run (each email in a batch, each row in an import) is a child span of the task span, never a separate `CONSUMER` span.
-- **Do not double-wrap.** If a library's auto-instrumentation already emits `CONSUMER` spans (Kafka, RabbitMQ, Symfony Messenger consumers), wrapping them again creates duplicate Task entries.
-- **Labeling: the span name IS the task name and the grouping key.** Use a stable identifier like `cleanup-expired-sessions` or `process-email-queue`. Never embed job IDs, timestamps, or user IDs in the name; each unique name becomes a separate task group. Dynamic context (job ID, batch size) belongs in span attributes, where it shows on the task detail page without affecting grouping.
-- **The kind must be `CONSUMER`.** A root span with the default `SpanKind.INTERNAL` is dropped silently; this is the most common reason "my cron job doesn't show up". CLI commands may alternatively be root `INTERNAL` spans with a `console.command` attribute (Laravel/Symfony console instrumentation does this).
+- **Use one `CONSUMER` span per run.** One cron invocation or one queue message is a task. Record individual emails or rows in a batch as child spans. For a CLI command, a root `INTERNAL` span with `console.command` also works.
+- **Check the queue library first.** If it already emits a `CONSUMER` span, wrapping it in another creates duplicate tasks.
+- **Use a stable span name.** Traceway groups tasks by name. Use `cleanup-expired-sessions` or `process-email-queue` and put job IDs, timestamps and batch sizes in attributes.
 
 ```typescript
 import { trace, SpanKind, SpanStatusCode } from "@opentelemetry/api";
@@ -484,27 +482,29 @@ What that file establishes, in short:
 - **Token counts are integer attributes and costs are doubles.** A number sent as a string is silently stored as 0, with no error on the export.
 - **Streaming**: end the span when the stream finishes, not when the call returns.
 
-**Conversational product?** If "Analyze the Architecture" flagged a chatbot, assistant, or tool-calling agent, also follow `ai-agent.md` in this skill directory. It covers `gen_ai.conversation.id` (multi-turn grouping), what value belongs in `user.id` (a stable end-customer id, never a session id), tool-call payload shapes, and sub-agents. Without those the Users tab stays empty, and the Conversations tab fills with one throwaway single-turn conversation per request, because Traceway falls back to the OTel trace id. That is worse than empty: it looks like the feature is working.
+**Conversational product?** For a chatbot, assistant or tool-calling agent, also follow `ai-agent.md`. Set `gen_ai.conversation.id` to the chat or thread ID on each model call, including calls by sub-agents. Otherwise Traceway groups by `session.id` on the span, then the resource, then the trace ID. Set `user.id` to a stable customer ID for **Users**. Verify that requests in the same chat stay together and that separate chats remain distinct.
 
 Zero-code path for OpenRouter users: in OpenRouter Settings -> Observability, add an OpenTelemetry Collector destination pointing at `https://<instance>/api/otel/v1/traces` with header `{"Authorization": "Bearer <project-token>"}`. Docs: https://docs.tracewayapp.com/client/openrouter
 
 ## Step 7: Frontend and Mobile
 
-For a new integration, use Traceway **2.2.0** for browsers and React Native and **2.1.0** for Flutter, Android and iOS. All five SDKs take the project token as `token`. Set `baseUrl` only for a self-hosted server. The default is `https://cloud.tracewayapp.com`. The platform guides use the same start code and environment files as the project's Connection page.
+For a new integration, check the project's **Connection** page for its install command. The browser and React Native examples use the JavaScript SDKs. Flutter, Android and iOS each have a platform SDK. All five take the project token as `token` and default to `https://cloud.tracewayapp.com`. Set `baseUrl` only for a self-hosted server.
 
-Each of those five is built on OpenTelemetry: it exports logs, request spans and device-aggregated performance metrics over OTLP, uploads replay to `/api/recordings`, and polls OpAMP for the project's **Data Collection** rules (browser, Flutter, Android, iOS and React Native projects all have that page). Keep production defaults: errors stream, breadcrumbs and replay stay on the device until an error uploads them. Do not turn on `recordAllSessions` merely to prove setup works. Each is built so that it never takes the host app down: a failure inside it is contained, and the app's own crashes still reach the app's previous handlers.
+The SDKs export logs, request spans and performance metrics over OTLP. They send replay to `/api/recordings` and poll for **Data Collection** rules over OpAMP. Keep the production defaults when verifying setup. Errors stream, while breadcrumbs and replay wait on the device until a trigger or capture requests them. Leave `recordAllSessions` off.
 
 For browser RUM, read [rum.md](rum.md): version capabilities, release/environment/route dimensions, production collection policy and verification.
 
 ### Choose the browser SDK version
 
-Choose from the app's installed packages and the live npm registry, not from SDK versions seen in a source checkout or an assumption about where `latest` points:
+Read the lockfile first. Check the registry with `npm view @tracewayapp/frontend dist-tags --json` and run the same command for the wrapper you need (`@tracewayapp/react`, `vue`, `svelte` or `jquery`).
 
-- **Read the dist-tags first**: `npm view @tracewayapp/frontend dist-tags --json`, and the same for the selected wrapper (`@tracewayapp/react`, `vue`, `svelte` or `jquery`). Only `latest` decides: a `beta` tag can still name a prerelease older than the stable release, so do not install `@beta` unless the user asks for a prerelease.
-- **New integration**: install `2.2.0` (`npm install @tracewayapp/react@2.2.0`, the line the dashboard shows) when the registry has it. `token` and `baseUrl` need 2.1.0 or later. If `latest` is an older 2.x, tell the user; a 2.0.x install starts with the connection string described under "Upgrading from 2.0" in [frontend-js.md](frontend-js.md).
-- **An existing integration keeps its major**: a 2.x app updates within `@2` (move a `2.0.0-beta.N` pin to stable 2.x, which RUM metrics need). A 1.x app stays on 1.x (add or update packages with `@1`, because the plain package name installs 2.x) unless the user asks for the upgrade or for something only 2.x has (RUM metrics, Data Collection rules, `traceparent` trace linking, replay images and masks). That is a migration, not a version bump: https://docs.tracewayapp.com/client/js-sdk/migration. Never mix 1.x and 2.x packages, never substitute a local checkout.
-- **`latest` is still 1.x, or differs between the packages you need** (a registry mirror or proxy that lags): that is an answer from the registry, not a failure. Check `npm view @tracewayapp/frontend@2 version` and the same for the wrapper; `E404` means that registry has no stable 2.x. Tell the user; a new integration then waits for the registry or, if the user agrees, installs 1.x with `@1`.
-- **The command itself fails** (network, proxy or authentication error): retry once. If it still fails, say that the SDK version could not be verified, keep an existing integration on its current major, and for a new integration ask the user before choosing.
+- For a **new integration**, use the matching stable 2.x packages on the project's Connection page. For example, `npm install @tracewayapp/react` installs the registry's `latest`. Use the plain package name when that tag points to the desired version. The `token` and `baseUrl` options require 2.1.0 or later.
+- For an **existing 2.x app**, stay on 2.x. Move a `2.0.0-beta.N` pin to a stable version for RUM metrics. Check [frontend-js.md](frontend-js.md) before changing a 2.0 app's connection string.
+- For a **1.x app**, use `@1` unless the user requests an upgrade or a feature that requires 2.x, such as RUM metrics, remote rules, trace linking or replay images. Follow the [migration guide](https://docs.tracewayapp.com/client/js-sdk/migration). Never mix major versions.
+- If the registry's tags differ or `latest` still points to 1.x, check `npm view @tracewayapp/frontend@2 version` and the wrapper for a common stable 2.x release. If none is available, explain the limitation. Ask before starting a new project on 1.x.
+- If the registry request fails, retry once. If it still fails, report that you couldn't verify the version. Keep an existing integration on its current major and ask before choosing one for a new integration.
+
+Use a prerelease only if the user requests it. A local checkout does not establish which SDK is published.
 
 ### Browser
 
@@ -522,7 +522,7 @@ For the Next.js **browser** build, `@tracewayapp/bundler-plugin` currently has a
 
 ### Mobile
 
-Read [mobile.md](mobile.md) when the app is Flutter, Android, iOS or React Native: the SDK to install and how to start it on each platform, testing against a local or plain-HTTP server, and sending telemetry to another OpenTelemetry provider.
+Read [mobile.md](mobile.md) for Flutter, Android, iOS or React Native installation, startup and local testing. Flutter, Android and iOS also support sending logs, spans and metrics to another OpenTelemetry receiver.
 
 ## Step 8: Deployment and Server Metrics
 
@@ -582,8 +582,8 @@ When the CLI applied the plan, the local env files hold real values, so run loca
    - Open the error's session on `/sessions`: it has the log lines, request spans and a replay clip. A healthy session has metadata and no replay upload.
 3. **Each mobile project**
    - Trigger the platform's safe test error or crash flow and confirm it appears only in the matching mobile project. A crash (Android, iOS) is sent on the next launch, and iOS crash tests must run without the debugger attached.
-   - Open its session on `/sessions`: the error has its breadcrumbs, and with `screenCapture` on, a wireframe replay clip.
-   - Use the app for a minute, send it to the background, then open the **Flutter Performance** (Flutter), **Mobile Performance** (Android, iOS) or **React Native Performance** (React Native) dashboard: app start and screen times arrive (React Native: sessions and request durations).
+   - Open the session on `/sessions` and check the breadcrumbs. With replay enabled (`sessionRecording` on React Native, `screenCapture` on the other platforms), look for the clip leading up to the error.
+   - Use the app for a minute and send it to the background. Check app start and screen times on **Flutter Performance** or **Mobile Performance** (Android and iOS). For React Native, make a request and check sessions and request durations on **React Native Performance**.
    - For obfuscated Flutter, minified Android, or Release iOS builds, confirm the matching symbols, R8 mapping, or dSYM resolves the production stack.
    - Optional: a temporary Data Collection rule takes effect when the app next polls (at start, on return to the foreground, every 5 minutes); remove the test rule afterwards.
 4. **Credential and topology audit**

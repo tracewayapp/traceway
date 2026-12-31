@@ -1,21 +1,21 @@
 # Android SDK Reference
 
-Native Android apps (Kotlin or Java) use the Traceway Android SDK, `com.tracewayapp:traceway` on Maven Central, and its Gradle plugin `com.tracewayapp.symbols`. Both are version **2.1.0**. The SDK is built on the official OpenTelemetry Java SDK: it reports crashes, native crashes, ANRs and app hangs as issues, keeps logs, requests, screens and taps on the device as breadcrumbs, records a wireframe session replay of views and Jetpack Compose screens, sends `app.*` performance metrics, and follows the project's **Data Collection** rules.
+Native Android apps (Kotlin or Java) use the Traceway Android SDK, `com.tracewayapp:traceway` on Maven Central, and its Gradle plugin `com.tracewayapp.symbols`. The examples use SDK **2.3.0** and plugin **2.1.0**. The SDK is built on the official OpenTelemetry Java SDK: it reports crashes, native crashes, ANRs and app hangs as issues, keeps logs, requests, screens and taps on the device as breadcrumbs, records a wireframe session replay of views and Jetpack Compose screens, sends `app.*` performance metrics, and follows the project's **Data Collection** rules.
 
 For React Native or Flutter use that platform's file instead. This file is for apps with a real Android (Kotlin/Java) module.
 
 ## Choose the version
 
-- **New integration**: install 2.1.0. It needs Traceway Cloud or a self-hosted server that accepts Android projects on OTLP and OpAMP. A self-hosted server from before that receives nothing: upgrade the server first.
+- **New integration**: install 2.3.0. It needs Traceway Cloud or a self-hosted server that accepts Android projects on OTLP and OpAMP. A self-hosted server from before that receives nothing: upgrade the server first.
 - **Older projects on 1.x** (`com.tracewayapp:traceway:1.0.1`, errors and crashes only): keep 1.x unless the user asks to move or needs a 2.x feature (sessions, replay, remote config, captures, performance metrics, trace propagation, another OpenTelemetry backend). Moving is a migration, not a version bump: see "Upgrading from 2.0" below and https://docs.tracewayapp.com/client/android.
-- **An app on `2.0.0-beta.1`**: move it to 2.1.0. Read the app's Gradle files (or the version catalog) for the resolved version first.
+- **An app on `2.0.0-beta.1`**: move it to 2.3.0. Read the app's Gradle files (or the version catalog) for the resolved version first.
 
 ## Install
 
 ```kotlin
 // app/build.gradle.kts
 dependencies {
-    implementation("com.tracewayapp:traceway:2.1.0")
+    implementation("com.tracewayapp:traceway:2.3.0")
 }
 ```
 
@@ -65,7 +65,7 @@ class MyApp : Application() {
   <application android:name=".MyApp" ...>
   ```
 
-- `Traceway.init` never throws. A bad `baseUrl` or `telemetry`, no token and no `telemetry`, or any failure while starting is logged (tag `Traceway`), `init` returns null, and nothing is installed. Every `Traceway` method is a no-op before `init`. A second `init` returns the running client.
+- If `baseUrl` or `telemetry` is invalid, or the app supplies neither a token nor `telemetry`, `Traceway.init` logs the failure under `Traceway` and returns `null`. Check the return value. Calls before initialization do nothing, and a second init returns the running client.
 - It runs in the app's main process only and returns null in another process (`:sync`, `:remote`). `allProcesses = true` runs it in every process.
 
 From Java, build the options with `TracewayOptions.builder()` (one setter per option, `null` means the default). Every `Traceway` method is a `@JvmStatic` with overloads for the optional parameters:
@@ -157,7 +157,7 @@ and `android:networkSecurityConfig="@xml/network_security_config"` on the `<appl
 - **App performance metrics** (`captureMetrics`): `app.start.duration`, `app.screen.ttid`, `app.screen.ttfd`, `app.frames.slow` / `app.frames.frozen`, `app.hang`, `app.crash`, `app.anr`, `app.oom`, `app.session`, `app.user`, `app.user.affected`, `app.memory.peak`, `app.request.*`. They upload every 5 minutes and when the app goes to the background, and fill the project's **Mobile Performance** dashboard.
 - **Replay**, with `screenCapture = true` (see "Session replay").
 
-The SDK never takes the app down. Every public method contains its own failures and accepts Java nulls, every hook it installs (activity, frame and draw callbacks, the hang probe, the OkHttp interceptor, encoders) contains its failures, and the app's own exceptions still reach the app unchanged. `debug = true` logs what was contained.
+The Android SDK guards its public methods and hooks, including frame callbacks, the hang probe, the OkHttp interceptor and image encoders. It accepts null arguments from Java. Enable `debug = true` to see internal failures. Exceptions from the app still reach the app’s handlers.
 
 ## Manual capture
 
@@ -319,7 +319,7 @@ Set this up only when the user asks for another destination.
 
 ## Symbol upload
 
-The `com.tracewayapp.symbols` Gradle plugin (version 2.1.0, the SDK's version; AGP 8.0+ and JDK 17) does two jobs: it rewrites `android.util.Log` calls for logcat capture, and it makes R8 release crashes readable. It is on Maven Central:
+The `com.tracewayapp.symbols` Gradle plugin (version 2.1.0, AGP 8.0+ and JDK 17) does two jobs: it rewrites `android.util.Log` calls for logcat capture, and it makes R8 release crashes readable. It is on Maven Central:
 
 ```kotlin
 // settings.gradle.kts
@@ -388,7 +388,7 @@ A self-hosted server needs blob storage (S3 or a persistent volume), or uploaded
 Set the dashboard's time picker to the last 15 minutes.
 
 1. **Crash.** Add a button that throws (`throw RuntimeException("Test error from Traceway integration")`), tap it, open the app again. `/issues` shows it with its stack trace, the breadcrumbs before it and, with `screenCapture = true`, the replay clip. It must appear only in the Android project.
-2. **Session.** `/sessions` lists the session with **Android SDK** 2.1.0, its timeline (screens, taps, log lines) and the replay.
+2. **Session.** `/sessions` lists the session with the installed **Android SDK** version, its timeline (screens, taps, log lines) and the replay.
 3. **Metrics.** After the app went to the background once, the **Mobile Performance** dashboard shows app starts, screens and sessions. `traceway metrics discover --since 15m` lists `app.*` names.
 4. **Data Collection.** Add a temporary rule (for example `console` to `stream` for this app version), wait for the next poll (bring the app to the foreground), check that log lines now arrive without an error, then delete the rule.
 5. **Release mapping.** For a minified build, after `uploadReleaseTracewaySymbols` ran for that build, a crash shows real class, method and `file:line`, not `a.a.a(SourceFile)` frames.

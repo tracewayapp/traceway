@@ -4,9 +4,7 @@ description: "Choose project boundaries for backend services, browser clients an
 
 # Project Structure
 
-A Traceway project is an observability boundary. It scopes telemetry and credentials. Distributed traces can span projects in the same organization when the viewer has access. The project framework determines which setup appears on the **Connection** page.
-
-Choose projects around application runtime boundaries, not folders or processes.
+An API and its workers can report to the same project, even if they live in different repositories. A website and its API use separate projects, even if they share a repository. Each project has its own token and setup guide.
 
 ## Recommended Structure
 
@@ -17,36 +15,19 @@ Choose projects around application runtime boundaries, not folders or processes.
 | Mobile application | Separate project per independently released app | Flutter, React Native, Android, or iOS | Mobile errors and crashes, replay where supported, and symbolicated stacks |
 | Full-stack JavaScript application | Backend and browser projects | OpenTelemetry + browser framework | Server telemetry stays in the backend project; browser telemetry stays in the browser project |
 
-Do not send browser or mobile telemetry to the backend project. Those runtimes use different SDKs, build artifacts, and dashboard behavior.
-
-The framework picker offers exactly nine options, and every backend takes the same one:
-
-| Group | Options |
-|---|---|
-| Backend | OpenTelemetry |
-| Browser | React, Svelte, Vue.js, jQuery |
-| Mobile | Flutter, React Native, Android, iOS |
-
-There is no Gin, Django, Laravel, or Hono entry, because the language and web framework are chosen later on the project's **Connection** page, which then shows the exact install and exporter setup. A meta-framework picks the framework it renders with: Next.js and Remix select **React**, SvelteKit selects **Svelte**, Nuxt selects **Vue.js**.
+For server code, choose **OpenTelemetry**. You'll pick the language and framework on the project's **Connection** page. For browser code, choose the framework that renders the page. Next.js and Remix use **React**, SvelteKit uses **Svelte**, and Nuxt uses **Vue.js**.
 
 ## Organizations
 
-Projects live inside an **organization**, which is the boundary for everything that is not telemetry: members and roles, dashboards, teams, on-call schedules, escalation policies, and status pages. It is also what the [organization overview](/learn/organization-overview) summarizes, putting every server, issue, monitor, and open page across all of the organization's projects one sidebar click apart.
+Keep related projects in one organization to share dashboards, on-call schedules and status pages. The [organization overview](/learn/organization-overview) lets members follow requests across projects and see issues and monitors together.
 
-Split by project first. A second organization is right when two groups of projects should share no members, no dashboards, and no on-call rotation, an agency's separate clients for example. Splitting one fleet across organizations costs you the single view of it.
+Members can read every project in their organization. If two clients need separate access to their telemetry, give each client its own organization.
 
 ## Keep Backend Signals Together
 
-The main backend project should receive all server-side signals:
+Send HTTP requests, background jobs, AI calls, exceptions, logs and metrics to the same backend project. Use that project's token for the [Traceway OTel Agent](/client/otel/host-agent) or [Kubernetes collectors](/client/otel/kubernetes) too.
 
-- HTTP endpoints and their child spans
-- Queue consumers, scheduled work, and CLI tasks
-- AI and LLM spans
-- Exceptions and OTel logs
-- Application and runtime metrics
-- Host CPU, memory, disk, filesystem, network, and process metrics from the [Traceway OTel Agent](/client/otel/host-agent), or from the [Kubernetes collectors](/client/otel/kubernetes) when the backend runs in a cluster
-
-APIs, workers, schedulers, and the host agent use the same backend project token. Give each process or host a stable `service.name` so it remains filterable inside the project:
+Give each service or host a stable `service.name` so you can filter the data. A checkout system might use these names.
 
 ```text
 checkout-api
@@ -55,39 +36,22 @@ checkout-scheduler
 checkout-prod-host-1
 ```
 
-Create separate backend projects only when the services are separate products or require different ownership, access control, compliance, or data isolation. A different deployment process alone is not a reason to split them.
+Split backend projects when different teams own the services or need different write permissions. For separate read access, use separate organizations.
 
 ## Browser and Mobile Boundaries
 
-Create one project for each independently deployed browser application. Its framework selection drives the browser SDK setup on the Connection page, and its dedicated upload token keeps source maps scoped to that application.
+Give each independently deployed browser app and each independently released mobile app its own project. A Flutter app that ships to Android and iOS usually needs one Flutter project. Separate native Android and iOS apps need two.
 
-Create one project for each independently released mobile application. A Flutter product that ships to both Android and iOS normally uses one Flutter project. Separate native Android and iOS applications use separate projects and credentials.
-
-A full-stack framework such as Next.js, SvelteKit, or Remix needs two projects only when its server runs meaningful production code:
-
-- OpenTelemetry project for API routes, server rendering, workers, tasks, AI calls, and server metrics
-- Browser-framework project for code running in the user's browser
-
-For Next.js, the server half is covered by the [Next.js OpenTelemetry guide](/client/otel/nextjs) and the browser half by the [React SDK](/client/react). Each half uses its own project token.
-
-A static export with an external API needs only the browser project; the external API belongs to its backend project.
+For a full-stack app, instrument the server and browser separately. For example, a Next.js app with API routes uses [OpenTelemetry on the server](/client/otel/nextjs) and the [React SDK in the browser](/client/react). A static export needs only the browser project. Its external API reports to its own backend project.
 
 ## Create the Projects
 
-For each application boundary:
+1. Open the project picker at the top of the sidebar and select **New Project**. You need an organization role of `user`, `admin` or `owner`.
+2. If you can create projects in more than one organization, choose one.
+3. Enter a name such as `Acme Backend`, `Acme Web` or `Acme Mobile`. Choose the framework from the [table above](#recommended-structure).
+4. Select **New Project**, then **Go to Connection** for setup instructions and the project token.
 
-1. Open your Traceway dashboard.
-2. Open the project selector in the header and select **Add Project**.
-3. Choose the organization.
-4. Enter a name that identifies the product and runtime, such as `Acme Backend`, `Acme Web`, or `Acme Mobile`.
-5. Select the framework:
-   - **OpenTelemetry** for the backend, regardless of language or HTTP framework; it is the only backend option, and the preselected default
-   - **React**, **Svelte**, **Vue.js**, or **jQuery** for a browser project
-   - **Flutter**, **React Native**, **Android**, or **iOS** for a mobile project
-6. Select **New Project**.
-7. Save the project token and open **Go to Connection** for the tailored setup. For a backend project, the Connection page asks for your language and web framework there and then shows the matching install commands.
-
-Repeat until every deployed browser app and independently released mobile app has its own project. Do not reuse the backend token for them.
+Repeat for each project, using its own token in the corresponding app.
 
 ## Credentials
 
@@ -98,9 +62,15 @@ Repeat until every deployed browser app and independently released mobile app ha
 | Mobile project token | Authenticates the Flutter, Android, iOS or React Native SDK (`token`) | Mobile build configuration; never reuse another project's token |
 | Upload token | Uploads source maps, Flutter symbols, iOS dSYMs, or Android R8 mappings | CI secret; never embed it in the application |
 
-Generate an upload token from the project's **Connection** page under **Source Maps** or **Symbol Upload**. Upload tokens are project-specific. Regenerating one invalidates the previous value, so update the corresponding CI secret immediately.
+Open **Connection > Manual** in the project that will receive the files.
 
-Use component-specific environment variables for runtime credentials so a monorepo cannot accidentally cross-wire projects:
+- **JavaScript backend.** Choose **Node.js** in the OpenTelemetry project to see **Source Map Upload**. For a Next.js app, [upload browser maps](/client/js-sdk/sourcemap-upload#getting-an-upload-token) to the React project. Use the backend project for any server maps.
+- **Browser or React Native.** Open **Source Map Upload**.
+- **Flutter, iOS or Android.** Open **Symbol Upload**.
+
+New browser, Flutter, Android and iOS projects already have an upload token. If your project has none, select **Generate Upload Token**. Regenerating one invalidates the old token immediately, so update your CI secret at the same time.
+
+In a monorepo, give each runtime token its own name.
 
 ```text
 TRACEWAY_BACKEND_TOKEN
@@ -108,9 +78,9 @@ PUBLIC_TRACEWAY_WEB_TOKEN
 TRACEWAY_MOBILE_TOKEN
 ```
 
-Browser frameworks require their public prefix: for example `VITE_` in Vite, `PUBLIC_` in SvelteKit, and `NEXT_PUBLIC_` in Next.js. The SDKs send to Traceway Cloud (`https://cloud.tracewayapp.com`) unless you pass `baseUrl`; a self-hosted setup keeps its server's address in `TRACEWAY_URL` (with the same public prefix in a browser build).
+Use your framework's public prefix for browser settings, such as `VITE_` in Vite, `PUBLIC_` in SvelteKit and `NEXT_PUBLIC_` in Next.js. The SDKs send to Traceway Cloud (`https://cloud.tracewayapp.com`) by default. For self-hosting, pass your server address as `baseUrl`.
 
-Upload tokens are the exception: each uploader reads one fixed variable name.
+Keep upload tokens in CI. Each uploader reads a specific variable or build setting.
 
 | Uploader | Token variable |
 |---|---|
@@ -119,13 +89,13 @@ Upload tokens are the exception: each uploader reads one fixed variable name.
 | iOS dSYM upload | `TRACEWAY_UPLOAD_TOKEN` |
 | `com.tracewayapp.symbols` Gradle plugin (Android) | None: the `traceway { }` block of the build script sets `uploadToken` (and `url`), usually from `TRACEWAY_UPLOAD_TOKEN` |
 
-The first three also read `TRACEWAY_URL`, which only a self-hosted server needs. Name the CI secret exactly what the uploader reads, or keep a per-component name and pass it explicitly:
+The first three uploaders also read `TRACEWAY_URL` for self-hosted servers. If your CI secret has a different name, pass it to the uploader explicitly.
 
 ```bash
 traceway-sourcemaps --url "$TRACEWAY_URL" --token "$TRACEWAY_WEB_UPLOAD_TOKEN" --directory ./dist
 ```
 
-If one repository releases two mobile apps, their tokens collide on `TRACEWAY_UPLOAD_TOKEN`. Scope the secret per CI job, or pass `--token` per build. Upload tokens never use a public prefix and never ship inside the application.
+If two apps use the same variable name, scope the secret to each app's CI job. Never give an upload token a public prefix.
 
 ## Example Monorepo
 

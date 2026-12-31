@@ -1,20 +1,20 @@
 # Flutter SDK Reference
 
-The Traceway Flutter SDK is the [`traceway`](https://pub.dev/packages/traceway) package on pub.dev, version 2.1.0. It is built on the OpenTelemetry SDK for Dart and sends Dart errors, logs, request spans, sessions, `app.*` performance metrics and session replay to the project. It runs on iOS, Android, macOS, Linux and Windows, not on Flutter web (see the end of this file). The package has no native code; video replay is the separate `traceway_video` add-on. Docs: https://docs.tracewayapp.com/client/flutter
+The Traceway Flutter SDK is the [`traceway`](https://pub.dev/packages/traceway) package on pub.dev. The examples use version 2.3.0. It is built on the OpenTelemetry SDK for Dart and sends Dart errors, logs, request spans, sessions, `app.*` performance metrics and session replay to the project. It runs on iOS, Android, macOS, Linux and Windows, not on Flutter web (see the end of this file). The package has no native code; video replay is the separate `traceway_video` add-on. Docs: https://docs.tracewayapp.com/client/flutter
 
 ## Choose the version
 
-- **New integration**: install 2.1.0. It needs Traceway Cloud or a self-hosted server whose Flutter projects accept OTLP and OpAMP (server 2.0 or later). On an older self-hosted server, report that and install 1.x (`traceway: ^1.0.9`) only if the user agrees.
+- **New integration**: install 2.3.0. It needs Traceway Cloud or a self-hosted server whose Flutter projects accept OTLP and OpAMP (server 2.0 or later). On an older self-hosted server, report that and install 1.x (`traceway: ^1.0.9`) only if the user agrees.
 - **Existing app**: read the `traceway` entry in `pubspec.lock`.
-  - 2.x (`2.0.0-beta.N`, or a Git dependency with `ref: v2-session-capture`): move it to `^2.1.0` and apply "Upgrading from 2.0" below.
+  - 2.x (`2.0.0-beta.N`, or a Git dependency with `ref: v2-session-capture`): move it to `^2.3.0` and apply "Upgrading from 2.0" below.
   - 1.x (for example `1.0.9`) is an older project. Keep it as it is unless the user asks to upgrade or wants something only 2.x has (Data Collection rules, captures and recording triggers, performance metrics and the Flutter Performance dashboard, wireframe replay, trace propagation, sending telemetry to another OpenTelemetry provider). An upgrade also deletes the options 2.x removed: `debounceMs`, `retryDelayMs`, `maxPendingExceptions`, `maxLocalFiles`, `localFileMaxAgeHours`, `eventsWindow`, `eventsMaxCount`.
 
-`curl -s https://pub.dev/api/packages/traceway | jq -r .latest.version` shows the newest release. If `flutter pub add` cannot resolve `^2.1.0`, say so instead of picking another version.
+`curl -s https://pub.dev/api/packages/traceway | jq -r .latest.version` shows the newest release. If `flutter pub add` cannot resolve `^2.3.0`, say so instead of picking another version.
 
 ## Install
 
 ```bash
-flutter pub add 'traceway:^2.1.0'
+flutter pub add 'traceway:^2.3.0'
 ```
 
 Requirements: Flutter 3.38.1 or later (Dart 3.10). No Gradle or CocoaPods change is needed, but a release build needs the network permissions in "Platform permissions" below. Add `traceway_video` only when the user wants video replay (see "Session replay").
@@ -55,7 +55,7 @@ class MyApp extends StatelessWidget {
 - **Navigator observer.** Without it the SDK still records errors, taps and replay, but no screen names. With go_router: `GoRouter(observers: [Traceway.navigatorObserver], routes: [...])`. One observer watches one `Navigator`: a nested one (tabs, a go_router `ShellRoute`) gets its own `Navigator(observers: [TracewayNavigatorObserver()], ...)`.
 - An app that sets up the Flutter binding before `Traceway.run` (to await plugins) keeps its own zone: its uncaught async errors are still recorded through `PlatformDispatcher.onError`, but its `print` lines are not captured.
 - An app that calls `runApp` itself can start the client alone with `TracewayClient.initialize(token: ..., baseUrl: ..., options: ...)`, but then gets no `Traceway` widget and no zone.
-- Settings the SDK cannot use never take the app down. A missing token (often a build without the env file below) or a malformed `telemetry` URL is reported as a `FlutterError` (library `traceway`) in the debug console, and the app runs without the SDK. A `baseUrl` that is not an HTTP(S) URL prints one warning and leaves the SDK off. Check the debug console after setup.
+- A missing token without a standalone `telemetry` configuration, or a malformed `telemetry` URL, is reported as a `FlutterError` (library `traceway`) in the debug console, and the app runs without the SDK. A `baseUrl` that is not an HTTP(S) URL prints one warning and leaves the SDK off. Check the debug console after setup.
 
 ### Where the token comes from
 
@@ -108,7 +108,7 @@ The `traceway setup` plan entry for a Flutter app:
 
 Production defaults, keep them: errors and messages stream; logs, requests, navigation, taps, custom events and replay are buffered on the device (2 MiB / 10 minutes) and an exception uploads the last 10 minutes of them with its replay clip (at most one clip per 5 seconds and 20 per session). Identical errors within a second are sent once, at most 60 errors leave per minute, and network failures (`SocketException`, timeouts, 4xx statuses: `defaultIgnoreErrors`) are not reported. Do not set `recordAllSessions` to prove that setup works.
 
-**The SDK never takes the app down.** Every public call, hook, timer and background task runs through one guarded helper, so a failure inside the SDK is contained (printed once with `debug: true`) and the app's own operation goes on unchanged.
+The Flutter SDK catches failures inside its own calls, hooks, timers and background tasks. Enable `debug: true` to log each failure location once.
 
 ### Screen and tap names
 
@@ -387,7 +387,7 @@ Set the dashboard time picker to the last 15 minutes.
 The SDK does not run on Flutter web: it needs dart:io. In a web build `Traceway.run` prints one line and runs the app without the SDK. For the web build, create a separate browser project (React, Svelte, Vue.js or jQuery in the framework picker; a Flutter project is a mobile project) and add the JS SDK to `web/index.html` with that project's token:
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2.2.0/dist/traceway.iife.global.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@tracewayapp/frontend@2/dist/traceway.iife.global.js"></script>
 <script>
   Traceway.init({ token: "YOUR_TOKEN" });
 </script>

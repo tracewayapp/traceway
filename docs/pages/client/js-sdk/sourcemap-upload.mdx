@@ -4,11 +4,11 @@ description: "Upload JavaScript source maps for your release so Traceway can res
 
 # Source Maps
 
-Upload source maps to Traceway so that minified stack traces in production exceptions are automatically deobfuscated.
+Upload the source maps from your release to see original file names and line numbers in minified JavaScript stack traces.
 
 ## Emit the Maps First
 
-Most bundlers do not write `.map` files for a production build unless you ask them to. Turn it on before you wire up any upload:
+Enable source maps in your production build before setting up the uploader.
 
 | Bundler | Setting                                                 |
 | ------- | ------------------------------------------------------- |
@@ -17,7 +17,7 @@ Most bundlers do not write `.map` files for a production build unless you ask th
 | webpack | `devtool: "source-map"`                                 |
 | Next.js | `productionBrowserSourceMaps: true` in `next.config.js` |
 
-This matters because the uploader treats an empty result as success. With no maps on disk, `traceway-sourcemaps` prints `No .map files found in <dir>` and exits with code 0, so a `postbuild` hook or CI step looks green while nothing was ever uploaded. After a build, confirm the files exist:
+Check the output directory after building. If it contains no maps, `traceway-sourcemaps` prints `No .map files found in <dir>` and exits successfully without uploading anything. For example, check a Vite build with this command.
 
 ```bash
 ls dist/assets/*.map
@@ -33,9 +33,16 @@ This provides the `traceway-sourcemaps` CLI command.
 
 ## Getting an Upload Token
 
-Uploads authenticate with a dedicated **upload token**, not the project token your SDK uses. Generate it in the dashboard: open the **Connection** page for your project, scroll to the **Source Map Upload** card, and click **Generate Upload Token**. The token is per-project and can be copied from the same place later.
+Use a separate upload token for each project. Keep the token in CI, out of the application bundle.
 
-Treat it like any other CI secret. **Regenerate** issues a new token and invalidates the current one immediately, so any pipeline still using the old token fails to upload until its secret is updated. Members with the `readonly` role cannot generate or regenerate tokens; ask an organization admin.
+1. Open **Connection > Manual** in the project that receives the errors.
+2. Find **Source Map Upload**. In an OpenTelemetry project, select **Node.js** to show the card. Browser and React Native projects show it directly.
+3. Copy the existing token. If the project has none, select **Generate Upload Token**. You need project write access.
+4. Save the token as `TRACEWAY_SOURCEMAP_TOKEN` in the build's CI secrets.
+
+For Next.js, use the React project's upload token for browser maps. If you also upload server maps, use the OpenTelemetry project's upload token in a separate CI step. You can skip the server upload when Node.js already reports the original file names and lines.
+
+**Regenerate** invalidates the current upload token immediately. Update every pipeline that uses it.
 
 ## Usage
 
@@ -45,41 +52,43 @@ traceway-sourcemaps \
   --directory ./dist
 ```
 
-The maps go to Traceway Cloud (`https://cloud.tracewayapp.com`). For a self-hosted server, add `--url https://traceway.mycompany.com` (or set `TRACEWAY_URL`): the CLI reads the address like the SDK's `baseUrl` (`https://` added when there is no scheme, a trailing `/api` dropped) before it appends `/api/sourcemaps/upload`. Before 2.1.0, `--url` was required, also on Traceway Cloud.
+By default, the CLI uploads to Traceway Cloud. For a self-hosted server, add `--url https://traceway.mycompany.com` or set `TRACEWAY_URL`. Use [persistent storage](/server/storage) so uploads survive a container restart.
 
-The CLI recursively finds all `*.map` files in the specified directory and uploads them to Traceway via `POST /api/sourcemaps/upload`, together with the sibling `.js`/`.cjs`/`.mjs` bundle next to each map when one exists. The bundle is what lets the backend resolve the enclosing function name for each frame; without it, symbolication still resolves file, line, and column but leaves function names as the browser reported them.
-
-On self-hosted instances, uploaded files land in the backend's [blob storage](/server/storage); configure S3 or a persistent volume there before wiring uploads into CI, or the maps disappear when the container is recreated.
+The CLI searches the directory and its subdirectories for `.map` files. It includes a matching `.js`, `.cjs` or `.mjs` bundle when available. The map gives Traceway the original location. The bundle helps it identify the enclosing function.
 
 ## CLI Options
 
 | Flag                | Required | Description                                                                                           |
 | ------------------- | -------- | ----------------------------------------------------------------------------------------------------- |
 | `--url <url>`       | No       | A self-hosted Traceway server (default: `https://cloud.tracewayapp.com`; a trailing slash is ignored) |
-| `--token <token>`   | Yes      | Source map upload token                                                                               |
+| `--token <token>` | Unless `TRACEWAY_SOURCEMAP_TOKEN` is set | Upload token from the project that receives the errors |
 | `--directory <dir>` | No       | Directory to search (default: current directory)                                                      |
 | `--help`, `-h`      | No       | Print the usage and exit                                                                              |
 
 ## Environment Variables
 
-Instead of passing flags, you can set environment variables:
+The CLI also reads these environment variables.
 
 | Variable                   | Equivalent Flag |
 | -------------------------- | --------------- |
 | `TRACEWAY_URL`             | `--url`         |
 | `TRACEWAY_SOURCEMAP_TOKEN` | `--token`       |
 
-Flags take precedence over environment variables when both are set, and an empty value (an unset CI secret) counts as not given, so a blank `TRACEWAY_URL` is Traceway Cloud. Write each flag and its value as two arguments (`--url https://...`); the `--url=https://...` form is not parsed.
+Flags take precedence over environment variables. A blank `TRACEWAY_URL` defaults to Traceway Cloud. Use a space between each flag and its value, as in `--url https://traceway.mycompany.com`. The CLI ignores the `--url=...` form.
 
 ## Limits
 
-Individual source map files must not exceed **50MB**, and one request must not exceed **250MB** and **1000 files** (maps and bundles together) in total.
+The CLI sends all the maps it finds and their matching JavaScript bundles in one request. If the build is too large, run the uploader on smaller directories and keep each map with its bundle.
 
-The CLI posts every map and its sibling bundle in a single request, so the total is what a large build actually hits. A request over the total answers `413`; a single file over 50MB answers `400`. The CLI checks the 50MB limit itself before it uploads, and exits with code 1 on that or on any failed upload.
+| Limit | What happens if you exceed it |
+| --- | --- |
+| 50 MiB per file | The CLI stops before uploading. The server returns `400` for an oversized file sent directly. |
+| 250 MiB per request, including multipart overhead | The server returns `413`. |
+| 1,000 multipart parts by default | The server returns `422`. Each map and bundle counts separately. |
 
 ## Maps Without Source File Names
 
-Some build pipelines produce source maps where the `sources` array contains `null` entries: the mappings and embedded source content are intact, but the original file names are missing. Traceway still deobfuscates these frames, resolving the line, column, and function name, and shows `<unknown>` in place of the file name (e.g. `<unknown>:3:9`). To get real file names in stack traces, configure your bundler to emit `sources` entries in its source maps.
+A `null` entry in the map's `sources` array appears as `<unknown>` in the stack trace. Traceway can still show the original line and column when the mapping is present.
 
 ## CI/CD Example (GitHub Actions)
 
@@ -121,7 +130,7 @@ Add the upload step to your `package.json` scripts:
 }
 ```
 
-Make sure `TRACEWAY_SOURCEMAP_TOKEN` is set in the environment of the build (and `TRACEWAY_URL` for a self-hosted server). npm does not read `.env` files for scripts, so a token kept in an untracked file has to be loaded first:
+Set `TRACEWAY_SOURCEMAP_TOKEN` in the build environment. Set `TRACEWAY_URL` as well if you self-host. If you keep the token in an untracked file, load it before running the uploader. For example, on a POSIX shell you can use this script.
 
 ```json
 {
@@ -150,31 +159,20 @@ curl --fail -X POST "https://cloud.tracewayapp.com/api/sourcemaps/upload" \
   -F "files=@dist/assets/index-DZ8aDdLF.js.map"
 ```
 
-The contract:
+The endpoint accepts `.map`, `.js`, `.cjs` and `.mjs` files and skips other extensions. Send the base filename for each part, as `curl -F` does. The same [size and file count limits](#limits) apply as for the CLI.
 
-| Behavior            | Detail                                                                                                                                                                                                                                                  |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Accepted extensions | `.map`, `.js`, `.cjs`, `.mjs`. Files with any other extension are silently skipped, not rejected.                                                                                                                                                       |
-| Size limit          | 50MB per file. A larger file fails the request with `400` and an error message.                                                                                                                                                                         |
-| Total request size  | 250MB across all files in one request. A larger body fails with `413`.                                                                                                                                                                                  |
-| File count          | 1000 files per request, counting the bundles uploaded next to the maps. More than that fails with `422`; upload the build in smaller batches.                                                                                                           |
-| Auth failure        | Missing or invalid token returns `401`.                                                                                                                                                                                                                 |
-| Response            | `200` with `{"uploaded": N}`, counting only the stored files (skipped files are excluded).                                                                                                                                                              |
-| Debug IDs           | Detected server-side in the uploaded content; no extra fields or flags needed.                                                                                                                                                                          |
-| Effect              | Immediate. Cached resolvers for the uploaded filenames are evicted before the response, and precompiled [`.tw` resolvers](/symbolicator#the-tw-resolver-format) are rebuilt in the background so the first exception after a deploy finds a warm cache. |
-
-The multipart filename becomes the stored name, and stack frames match against the basename of the frame's file, so send plain filenames without directory paths. `curl -F` already does this: it uses the basename of the local path.
+- A successful upload returns `200` with `{"uploaded": N}`. The count excludes skipped files.
+- A missing or invalid upload token returns `401`.
+- If the request has no `files` parts, the server returns `400`.
 
 ## How Maps Are Matched
 
-There is nothing to configure at runtime. When an exception is captured, Traceway resolves each minified frame in two steps:
+Traceway looks up each stack frame in the project that received the error.
 
-1. **By debug ID**, when the exception carries one for the frame's file. If your build uses [`@tracewayapp/bundler-plugin`](/client/js-sdk/debug-ids), every bundle and its map share an embedded unique ID, and the backend picks the map uploaded with that exact ID, immune to filename collisions and concurrent deploys. The upload endpoint detects debug IDs in uploaded files automatically; no CLI flags involved.
-2. **By filename** otherwise: the map you uploaded under the frame's filename is used. The most recent upload of each filename wins, so content-hashed bundle names (the default in Vite, Next, Angular, and most bundlers) keep every build's maps distinct automatically.
+1. If the frame has a [debug ID](/client/js-sdk/debug-ids), Traceway tries the map with that ID first. The uploader needs no extra flags. The server reads IDs from the uploaded files.
+2. If the ID is missing or its map is unavailable, Traceway falls back to the filename. For `app.41de.js` it looks up `app.41de.js.map`. A later upload with the same name replaces the previous one, so keep filenames unique across releases.
 
-Uploads take effect immediately: the backend evicts any cached state for the uploaded filenames, so exceptions arriving right after a deploy resolve against the new maps. See [Symbolication](/symbolicator/javascript) for the full resolution pipeline.
-
-The SDK's `version` option is unrelated to source maps: it is plain metadata shown on exceptions in the dashboard for filtering by build, and can be set or omitted independently of uploads.
+Uploads invalidate cached entries for the affected files. Traceway rebuilds [compiled maps](/symbolicator#the-tw-resolver-format) in the background. The SDK's `version` helps you filter errors by release and has no effect on map selection. See [JavaScript symbolication](/symbolicator/javascript) for details.
 
 ## Next Steps
 

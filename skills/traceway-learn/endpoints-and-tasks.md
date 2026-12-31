@@ -19,7 +19,7 @@ Every HTTP request a backend serves, grouped by method and route template (`GET 
 
 - Filters: search, HTTP method, and Root (all, root, non-root).
 - The **Performance** chart above the table shows total time as a stacked area of the top 5 endpoints plus Other (drag across it to zoom the range), or P50, P95 or P99 as a bar chart of the top 8 endpoints on the current table page.
-- **Healthchecks**: the project settings (**Edit Project > Healthchecks**) can drop healthy healthcheck requests, with extra healthcheck paths.
+- **Healthchecks**: **Project Settings > Healthchecks** can drop healthy healthcheck requests, with extra healthcheck paths.
 - Requests that return 404 without matching a route are grouped as `UNMATCHED`, so scanners do not create one endpoint per probed path. A 404 from a real route keeps its route.
 
 **Impact score**: one number from 0 to 1 per endpoint that ranks the endpoint hurting users the most first. It is the **worst** of five components:
@@ -46,7 +46,7 @@ Every endpoint has an **impact reason** naming the dominant factor: "P99 latency
 **The endpoint page** (`/endpoints/<endpoint>`)
 
 - Tiles: average, median, P95 and P99 response time, Apdex, average error rate, average throughput (requests per minute). Stream endpoints show connections, error rate and throughput instead.
-- The request table: recorded at, duration, status, body size, client IP, server, version and attributes, sortable. Search attribute values and add attribute filters (equals, not equals, contains, not contains) to find the requests of one tenant or user.
+- The request table: recorded at, duration, status, body size, client IP, server, version and attributes, sortable. Search attribute values and add attribute filters (is, is not, contains, doesn't contain) to find the requests of one tenant or user.
 
 **A request** (`/endpoints/<endpoint>/<id>`)
 

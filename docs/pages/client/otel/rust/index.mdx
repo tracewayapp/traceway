@@ -332,7 +332,7 @@ The SDK logs through `tracing` as well, so lines such as `Global tracer provider
 
 ## Background Tasks
 
-A job appears under **Tasks** when its span has kind `Consumer`. A root span with the default kind is dropped.
+Set the span kind to `Consumer` to list a background job under **Tasks**. With the default kind, you can still find the span under **Traces**.
 
 ```rust
 let tracer = global::tracer("my-rust-service");

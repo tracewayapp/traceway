@@ -274,7 +274,7 @@ kubectl -n traceway exec ds/traceway-node-agent -- printenv K8S_NODE_NAME
 
 **CPU shows but memory and disk are blank.** `system.memory.utilization` and `system.filesystem.utilization` are separately opt-in and are easy to miss when adapting an existing collector config.
 
-**401 from the exporter.** The collector logs the status code. The token must be the **project token** from the project's Settings page, not a personal access token or an upload token.
+**401 from the exporter.** Check the collector logs and compare its bearer token with the project token under **Connection > Manual**. Personal access tokens and upload tokens cannot authenticate an exporter.
 
 **No pod logs.** Confirm `/var/log/pods` is mounted and readable. On a node with a read-only root filesystem the checkpoint hostPath may also fail to create; the collector logs that at startup.
 

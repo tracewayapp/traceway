@@ -28,13 +28,13 @@ Traceway reads GenAI message arrays (`gen_ai.input.messages`, `gen_ai.output.mes
 
 ### 3. `gen_ai.*` belongs on the model-call span and nowhere else
 
-The `gen_ai.*` rule is the last one Traceway evaluates, so three earlier rules silently win the span:
+Use a separate `CLIENT` span for each model call. Traceway checks these cases before looking for a model call.
 
-- A root `SERVER` or `INTERNAL` span with any HTTP attribute (`http.route`, `http.request.method`, `url.path`) becomes an **Endpoint**. Never decorate the `/api/chat` route span with `gen_ai.conversation.id` or `user.id`, or the model call disappears from AI Traces.
-- A `CONSUMER` span becomes a **Task**. An LLM call inside a queue worker needs its own child span, it cannot ride on the consumer span.
-- An `INTERNAL` span carrying `exception.*` attributes is never promoted. The Issue is recorded and the span is stored, but there is no AI Trace.
+- An `INTERNAL` span with `exception.*` attributes is excluded from AI Traces.
+- An HTTP `SERVER` entry span or a root `INTERNAL` span with HTTP attributes becomes an **Endpoint**.
+- A `CONSUMER` span or a root `INTERNAL` span with `console.command` becomes a **Task**.
 
-Use `SpanKind.CLIENT` for model calls, as the skeleton below does. That is not decoration, it is what keeps a failed call's AI trace alive.
+Attributes on the request or job alone won't create a model call. Set the model, usage and IDs on the model-call span itself.
 
 ## What you get when this is wired correctly
 
@@ -43,26 +43,25 @@ The AI Traces section of the dashboard has three tabs. Per-call spans alone only
 | Tab | Needs | Shows |
 |---|---|---|
 | **Traces** | GenAI model call or OpenInference `LLM` span | per-agent call counts, latency, tokens, cost |
-| **Conversations** | `gen_ai.conversation.id` for real grouping | turns, cost, tokens, tool calls per conversation; flagged-content badges; P95 outlier highlighting; tool/model/user filters |
+| **Conversations** | A stable `gen_ai.conversation.id` per chat, or a fallback ID as described below | Turns, cost, tokens and tools per conversation, flagged content, p95 outliers and filters |
 | **Users** | `user.id` | per-customer analytics: conversation count, median/avg/min conversation length, cost per conversation, flagged conversations |
 
-The Conversations tab is never literally empty. When `gen_ai.conversation.id` is absent Traceway falls back to the OTel trace id, so every HTTP request becomes its own one-turn "conversation". That is the failure mode to look for: a long list of UUID-named, one-turn rows rather than a blank page.
+Verify that two requests in the same chat appear together and two chats in the same session stay separate. A single conversation row can contain several model calls even when the app never set a conversation ID.
 
 ## Conversation identity
 
-Traceway resolves a conversation id per call, in this order:
+Traceway uses the first nonempty value in this order.
 
-1. `gen_ai.conversation.id` span attribute. Set this explicitly, it is the reliable path.
-2. `session.id` span or resource attribute.
-3. The OTel trace id, stored in dashed-UUID form (trace `331b1aca5ef21647145c51e9dc39c601` becomes conversation `331b1aca-5ef2-1647-145c-51e9dc39c601`). Every AI span in one trace groups together, so a single agent run inside one request groups automatically, but turns arriving in later requests will NOT join it.
+1. `gen_ai.conversation.id` on the model-call span
+2. `session.id` on that span
+3. `session.id` on the resource
+4. The trace ID as a dashed UUID (for example, `331b1aca5ef21647145c51e9dc39c601` becomes `331b1aca-5ef2-1647-145c-51e9dc39c601`)
 
-An empty-string `gen_ai.conversation.id` counts as absent and falls through to the next level, so a nullish chat id degrades quietly to per-request grouping instead of failing loudly.
-
-Use the id your app already has for the chat session: the chat/thread id from your database, or the session id the frontend holds. Stable for the life of the conversation, different between conversations. Every model call in the agent loop (including retries and sub-agent calls) must carry the same value.
+Use the app's chat or thread ID on every model call in the loop, including calls made by sub-agents. Keep it stable across requests in the same chat and distinct across chats. Relying on `session.id` can combine several chats in a session. Relying on a trace ID splits a chat whenever a new trace starts.
 
 ## `user.id`: what to set and why it matters
 
-`user.id` is the customer dimension for the Users tab and the user filter on Conversations. Set it on every model-call span.
+`user.id` is the customer dimension for the Users page and the user filter on Conversations. Set it on every model-call span.
 
 **Good values** are stable identifiers for the end user of YOUR product:
 
@@ -74,7 +73,7 @@ Use the id your app already has for the chat session: the chat/thread id from yo
 
 - session ids, request ids, or anything random per conversation (that is `gen_ai.conversation.id`'s job; using it here makes every user look like a new user and destroys the per-customer medians),
 - device ids that churn across reinstalls,
-- leaving it unset (the Users tab stays empty and flagged conversations cannot be attributed).
+- leaving it unset (the Users page stays empty and flagged conversations cannot be attributed).
 
 **Privacy**: the value is stored on every AI trace row and is searchable and filterable by anyone with project access. If PII must not enter telemetry, use your internal id or a hash of it. The analytics only need stability, not readability.
 
@@ -113,7 +112,7 @@ Some calls serve a conversation without being a turn of it: a title for the chat
 
 ## Sub-agents
 
-When the main agent delegates to sub-agents (a researcher, a planner, a summarizer), give each sub-agent's model calls their own `trace.name` ("Research Sub-Agent") while keeping the SAME `gen_ai.conversation.id` and `user.id`. Each agent then appears separately on the Traces tab with its own latency and cost profile, while the Conversations tab aggregates the whole delegation as one conversation: turns ordered by time, models and tool names unioned across agents.
+When the main agent delegates to sub-agents (a researcher, a planner, a summarizer), give each sub-agent's model calls their own `trace.name` ("Research Sub-Agent") while keeping the SAME `gen_ai.conversation.id` and `user.id`. Each agent then appears separately on the Traces page with its own latency and cost profile, while the Conversations page aggregates the whole delegation as one conversation: turns ordered by time, models and tool names unioned across agents.
 
 The single merged chat timeline needs one more thing: each turn’s input must start with the complete previous input and its assistant response, in order. A sub-agent that sends its own system prompt or a compacted history breaks that match, and the conversation page falls back to rendering each turn as its own input/output block. That is cosmetic. Turn counts, costs and tool names are unaffected.
 
@@ -167,7 +166,7 @@ The table lists the GenAI fields. On OpenInference LLM spans, Traceway also read
 
 | Dashboard column | Attribute that fills it | Blank means |
 |---|---|---|
-| Traces tab grouping name | `trace.name`, else the span name | never blank |
+| Traces page grouping name | `trace.name`, else the span name | never blank |
 | Model / Response model | `gen_ai.request.model` / `gen_ai.response.model` | attribute unset |
 | Provider | `gen_ai.provider.name` (the older `gen_ai.system` wins when both are set) | neither set |
 | Tokens | `gen_ai.usage.input_tokens` / `.output_tokens` (integers only); `total_tokens` defaults to their sum | unset, or sent as a string |
@@ -175,7 +174,7 @@ The table lists the GenAI fields. On OpenInference LLM spans, Traceway also read
 | Cost | `gen_ai.usage.input_cost` / `.output_cost` (doubles); `total_cost` defaults to their sum | you did not compute pricing |
 | Finish reason | `gen_ai.response.finish_reasons` (array, joined with commas); a scalar `gen_ai.response.finish_reason` wins when both are set | unset |
 | Conversation id | `gen_ai.conversation.id`, then `session.id` (span), then `session.id` (resource), then the trace id as a UUID | never blank |
-| User | `user.id` | unset, and the Users tab stays empty |
+| User | `user.id` | Calls without a user ID are excluded from **Users** |
 | Tool count / names | tool calls parsed from the captured output in either convention (see precondition 2); else `gen_ai.operation.name=execute_tool` plus `gen_ai.tool.name` | payload not in one of the three shapes above |
 | Chat timeline | captured input and output messages in either convention (see precondition 2) | content on attribute names Traceway does not read, or a prompt in some other JSON shape |
 | Flagged badge | matched at ingest against the project's packs and custom terms, over that same resolved input/output | no content stored, or no term matched |
@@ -185,7 +184,7 @@ The table lists the GenAI fields. On OpenInference LLM spans, Traceway also read
 
 If the app calls OpenRouter and uses the Broadcast/Observability feature instead of its own spans, the same analytics work through request-level fields:
 
-- Pass `user` in the request body (up to 128 chars), the end-customer id, same guidance as `user.id` above. Without it, calls attribute to the OpenRouter account itself, which makes the Users tab useless.
+- Pass a stable customer ID as `user` in the request body (up to 128 characters). This lets **Users** distinguish customers who share an OpenRouter account.
 - Pass `session_id` in the request body (up to 256 chars, also accepted as the `x-session-id` header) for conversation grouping. OpenRouter exports it as the OTLP `session.id` attribute, which is Traceway's second-level conversation key. If the app also emits its own spans, use the SAME value for `gen_ai.conversation.id` there, or one chat splits into two conversations.
 - Optional `trace` metadata names the agent: `trace_name` for the root, `generation_name` for the individual call.
 
@@ -212,10 +211,10 @@ Read-side limits worth knowing: a conversation renders at most 1000 turns, and o
 
 ## What this unlocks beyond the dashboard
 
-Once conversation ids, costs and content are flowing, three event-driven notification rule types become usable (Settings, then Notification rules):
+Once conversation ids, costs and content are flowing, three event-driven notification rule types become usable (**Alerts > Rules** in the sidebar):
 
 - **`ai_trace_cost`** fires when a single call exceeds a cost threshold. Needs `gen_ai.usage.*_cost`.
-- **`ai_conversation_cost`** fires when one conversation's rolling 24h cost crosses a threshold. Needs `gen_ai.conversation.id` and the cost attributes. Without a real conversation id the trace-id fallback makes this meaningless, since every request looks like a fresh conversation.
+- **`ai_conversation_cost`** checks a conversation's cumulative cost over the last 24 hours. Send cost attributes and a stable `gen_ai.conversation.id`. Without that ID the rule uses the same session or trace fallback as **Conversations**.
 - **`ai_flagged_content`** fires on a flagged-term match, optionally filtered to specific terms. Needs the content attributes populated and the terms configured.
 
 Mention these when you finish the integration. A runaway-cost alert on a customer-facing agent is usually worth setting up the same day.
@@ -224,8 +223,8 @@ Mention these when you finish the integration. A runaway-cost alert on a custome
 
 Use the test environment agreed in Step E of `ai-usage.md` for a multi-turn chat with a tool call. If it was exported, check the dashboard. These pages need a dashboard login: an agent holding only the ingest token finishes with "Self-check a span" in `ai-usage.md` and hands these checks to the user, with the conversation id and user id of the test chat.
 
-1. **AI Traces, Traces tab**: your `trace.name` appears with the right call count. Nothing here at all means no span carries a `gen_ai.*` attribute. Re-check precondition 1, and check you did not hang the attributes on the HTTP route span.
-2. **AI Traces, Conversations tab**: exactly ONE row for the chat, turn count matching the number of model calls, expected cost, and tool names when completions were captured. A list of UUID-named one-turn rows means `gen_ai.conversation.id` is missing and Traceway fell back to the trace id. For a billable test call, check the numeric cost attributes if the cost is unexpectedly zero. Blank tool columns mean the completion payload is not in one of the three exact shapes above.
-3. **AI Traces, Users tab**: the test user appears with 1 conversation. Empty means `user.id` is unset.
-4. Open the conversation: the chat timeline renders with tool calls inline, and each turn links to its call. Turns present but the chat body blank means the content landed on attribute names Traceway does not read (for example, Vercel’s `ai.prompt.messages` alone). Confirm with the Raw JSON toggle on that page.
-5. Open the Endpoint that wrapped the chat request: the model calls and the tool-execution spans appear in its waterfall in the order they ran. A tool span nested under a model call was started before that model-call span ended. A tool listed as its own row on the Traces tab carries a `gen_ai.*` attribute.
+1. In **AI Traces > Traces**, find the feature's `trace.name` and compare the call count with the exported spans. If it's missing, check the project, time range and export, then check for `gen_ai.*` or `openinference.span.kind=LLM` on a separate model span.
+2. In **AI Traces > Conversations**, find the test chat. Compare its turn count with the number of model calls. If the chat is split or merged with another chat, check the conversation and session IDs on each span before assuming Traceway used the trace ID. A UUID alone doesn't identify the source.
+3. In **AI Traces > Users**, find the test customer. Check `user.id` on each model span if calls are missing or attributed to a different customer.
+4. Open the conversation. Check the per-turn costs against the reported numeric attributes. If capture is enabled, verify the chat text and any tool calls against the exported message format. Only the first 200 turns load message bodies here.
+5. Open the parent request or task in **Explore > Traces**. Check the model and tool spans in the waterfall. An unexpected extra AI call can mean a tool span carried `gen_ai.*` without an OpenInference kind.

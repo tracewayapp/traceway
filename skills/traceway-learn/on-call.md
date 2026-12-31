@@ -15,15 +15,15 @@ Setup order: create a team, build its schedule, create a policy whose first step
 
 ## Where it lives
 
-**On-Call** in the project sidebar (`/on-call`), with a badge counting the project's open pages. Five tabs:
+**On-Call** in the project sidebar, with a badge counting the project's open pages. It has five pages:
 
-| Tab | What it shows |
+| Page | What it shows |
 |---|---|
-| **Pages** (default) | The page queue. Filters: All active (open or acknowledged), Open, Acknowledged, Resolved. Columns: severity, subject, level ("L2 of 3", "exhausted", "repeat N"), age, events, status, who acknowledged or resolved, actions. Rows can be selected for bulk acknowledge or resolve. |
-| **Overview** | Per team and per schedule: who is on call now, until when, and who is next |
-| **Teams** | Teams with members, owned projects and schedules |
-| **Schedules** | Schedules with their rendered timeline and overrides |
-| **Policies** | Escalation policies with their chain |
+| **Pages** (`/on-call`) | The page queue. Filters: All active (open or acknowledged), Open, Acknowledged, Resolved. Columns: severity, subject, level ("L2 of 3", "exhausted", "repeat N"), age, events, status, who acknowledged or resolved, actions. Rows can be selected for bulk acknowledge or resolve. |
+| **Overview** (`/on-call/overview`) | Per team and per schedule: who is on call now, until when, and who is next |
+| **Teams** (`/on-call/teams`) | Teams with members, owned projects and schedules |
+| **Schedules** (`/on-call/schedules`) | Schedules with their rendered timeline and overrides |
+| **Policies** (`/on-call/policies`) | Escalation policies with their chain |
 
 Teams, schedules and policies belong to the **organization**, so the page has an organization switcher. Pages belong to a project. The organization's **On-Call** page lists pages from every project (`organization.md`). The issue page shows the team that owns the project and who is on call for it now.
 
@@ -86,7 +86,8 @@ A page keeps a copy of its policy from the moment it opened, so editing a policy
 - **Acknowledge and resolve need no write access.** A read-only responder paged at 3am can still take the incident and close it.
 - **Resolve and archive**: resolving a page opened by a New Issue or Error Regression rule can also archive its issue (that part needs write access). Archiving an issue in turn offers to resolve its open pages.
 - **Auto-resolve**: a Monitor Down page resolves itself when the monitor recovers. A blip at night that recovers needs no human.
-- **The page detail** shows the subject with severity, urgency and status, the rule, event count and last event, the alert body, the escalation chain with the current step marked (or "Escalation exhausted"), and the **delivery timeline**: every delivery with its step, target, method and status (pending, sent, failed, cancelled). That timeline is what to read when someone says they never got paged. Personal phone numbers and email overrides are masked there.
+- **Page details** show severity, urgency, status, rule, event count, last event, message and the current escalation step. Check the delivery timeline for the target, contact method and status of each delivery. Personal phone numbers and email overrides are masked.
+- **Delivery failures**. Traceway retries temporary failures after 1, 5, 15 and 60 minutes. A permanent rejection, such as an unsubscribed SMS number, fails immediately. Acknowledging or resolving cancels queued messages. A send in progress may still arrive.
 
 **Acknowledging without logging in**: every delivery to a person carries its own acknowledge link (`/ack/twk_...`). Opening it shows a summary of the page and an **Acknowledge** button, with no login. Opening the link is read only, so an email scanner cannot acknowledge by accident. The link can only acknowledge that one page, it is credited to the person it was sent to, and it stops working once the page is resolved. Deliveries to a channel target get the ordinary dashboard link instead, since a shared room has no single owner.
 
@@ -94,7 +95,7 @@ Page messages start with `[Page]`, or `[Page - escalation L2]` for later steps, 
 
 ## Contact methods and notification rules
 
-Personal settings under **Account** (tabs **Contact Methods** and **Notification Rules**). Only the person can see or change their own.
+Personal settings: **Contact Methods** and **Notification Rules** in the menu behind your name at the bottom of the sidebar. Only the person can see or change their own.
 
 | Contact method | Configuration |
 |---|---|

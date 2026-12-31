@@ -4,31 +4,31 @@ description: "Choose when to send browser metrics, errors, breadcrumbs and repla
 
 # RUM Best Practices
 
-The browser SDK collects five kinds of data. Each one answers a different question, and each one is collected in a different way. This page explains what each kind represents, which one to use for what, how to set up a frontend app so the data is useful, and how to get more detail when you need it.
+If checkout slows down, use a metric to see how many visits it affects. Open a session to follow one customer's steps. If you need details the session doesn't contain, request a targeted capture.
 
-For what RUM is and how it works, start with [Real User Monitoring](/learn/rum). This page applies to browser SDK 2.0 or later: `@tracewayapp/frontend`, or the React, Vue, Svelte or jQuery wrapper of the same version.
+This guide covers [Real User Monitoring](/learn/rum) with `@tracewayapp/frontend` 2.x and its React, Vue, Svelte and jQuery wrappers.
 
 ## The five kinds of data
 
-| Kind | What it represents | When it is uploaded | The question it answers |
-|---|---|---|---|
-| **Metrics** | Numbers measured on every visit and added up across all visitors: page load time, how fast the page reacts to a click, your own timings and counts | Always, as a small summary per visit | Is it slow? For how many people? Since which release? |
-| **Sessions** | One visit: a browser tab from its first page until 15 minutes without activity, or 60 minutes at most | Always: when it started and ended, and its attributes | Who was it? What did this person go through? |
-| **Exceptions** | Something broke: an uncaught error, a rejected promise, or an error you reported yourself | Always, right away | What is broken, and where in the code? |
-| **Logs and events** | What happened, in order: console output, clicks, page changes, requests, and events you name | Kept in the browser. Uploaded with an error, a trigger or a capture | What led up to it? |
-| **Replay** | A recording of the page as the user saw it | Kept in the browser. A 30 second clip is uploaded with an error | What did the user see? |
+| What you need to know | Where to look | Default upload |
+| --- | --- | --- |
+| How long does checkout take? | **Metrics** | Summaries across visits |
+| Which visits had a problem? | **Sessions** | Session details and attributes |
+| What broke and where? | **Exceptions** | Errors as they happen |
+| What led up to the error? | **Logs and events** | Recent events when an error, trigger or capture requests them |
+| What did the user see? | **Replay** | Up to 30 seconds before a qualifying error |
 
-Metrics, sessions and exceptions are always sent, so they describe every visit. Logs, events and replay stay in the browser until something asks for them. That is why a visit with no problems has metrics and a session on the server, but no logs and no replay.
+A healthy visit can contribute metrics and a session without uploading logs or replay. App settings, sampling, [Data Collection rules](/learn/remote-config) and upload limits affect what reaches Traceway.
 
 ## What each kind represents
 
 ### Metrics: numbers about all visits
 
-A metric describes all visits together, never one visitor. Each browser adds its measurements to a running total and uploads the total when the page is hidden, at the end of the session, and every five minutes on a long visit. Built-in metric dimensions omit user, session and device IDs. A slow-session exemplar can include a session ID so you can investigate the visit.
+The browser sends a summary of measurements when the page is hidden, at the end of the session and every five minutes during a long visit. Built-in metric dimensions omit user, session and device IDs. A slow-session exemplar can still link a measurement to a session.
 
-- You can split a metric by release, page, browser, device and country.
+- Compare releases, pages, browsers and devices. Country breakdowns require [country data](/learn/client-metrics).
 - You cannot look up the metric of one user. To see one person's visit, open a [session](#sessions-one-visit).
-- Read a timing as a percentile. The 75th percentile (p75) is the value three out of four visits stay under, and it is how the Core Web Vitals are judged.
+- For a timing, p75 is the value at or below which 75% of measurements fall. Use it to assess Core Web Vitals.
 - Use metrics for trends, release comparisons, [alerts](/learn/alerts) and [SLOs](/learn/slos).
 
 The SDK measures page load, the Core Web Vitals (LCP, INP, CLS), route changes, requests and errors on its own. Add your own numbers with `metric()` and `count()`:
@@ -44,50 +44,44 @@ A project can have 50 custom metric names, each with two dimensions and 50 value
 
 ### Sessions: one visit
 
-A session is one visit in one browser tab. It continues across page loads and ends after 15 minutes without activity or after 60 minutes. Every session is reported, whether or not anything went wrong.
-
-A session carries attributes: the browser, the URL, the language, the screen size, and anything your app adds, such as the user id. The **Sessions** page lists every session and lets you search by attribute.
-
-A session is also what ties the other kinds of data together. Its page shows the exceptions that happened during the visit, the logs and events that were uploaded, and the replay if one was recorded. See [Sessions & Replay](/learn/sessions).
+A browser session follows one tab across page loads. It ends after 15 minutes without activity or 60 minutes in total. In [Sessions](/learn/sessions), search for a browser, URL or attribute such as `user.id`. Open a session to see the exceptions, events, requests and replay that reached Traceway.
 
 ### Exceptions: something broke
 
-An exception is a single failure with a stack trace. Traceway groups identical exceptions into one [issue](/learn/issues), so a bug that hits a thousand users is one row with a count of a thousand.
+Traceway groups exceptions with the same fingerprint into one [issue](/learn/issues). A thousand reports of the same bug can appear as a single row with a count of 1,000.
 
 - Uncaught errors and unhandled promise rejections are reported automatically. The React and Vue packages also report errors thrown while rendering.
 - Call `captureException(error)` where your code catches the error itself, such as inside a `try`/`catch`.
-- Every exception arrives with up to 10 minutes of the logs and events before it and a 30 second replay clip.
-- Network failures, timeouts and 4xx responses are ignored by default, because they are usually expected. Set `captureHttpServerErrors: true` to report 5xx responses.
+- The default error trigger requests up to 10 minutes of buffered events and 30 seconds of replay. It fires at most once every five seconds and 20 times per session. A later error can appear without a new clip.
+- A failed request can appear in the session without creating an issue. Set `captureHttpServerErrors: true` to report 5xx responses as messages.
 
-`captureMessage("...")` creates an issue from a text instead of an error. Use it for a failure that does not throw but that someone should look at. Do not use it for ordinary events: every message becomes a row in the Issues list.
+Use `captureMessage("...")` for a failure that needs attention but doesn't throw an exception. It creates an issue. Use `track()` for ordinary events.
 
 ### Logs and events: what happened, in order
 
-Logs and events are the steps of a visit:
+By default, the browser keeps the most recent 10 minutes or 2 MiB of events and request spans, whichever limit it reaches first. An error, [trigger](/learn/remote-config/trigger-sequences) or [capture](/learn/remote-config#captures) can upload them.
 
-- **Console output**: what your app writes to the console, and its `log()` lines, at info level and above. `console.debug` lines are left out by default.
-- **Clicks and page changes**: recorded automatically.
-- **Requests**: every `fetch` and XHR call with its duration and status. Each one links to the trace of the backend work it caused.
-- **Your own events**: `track("checkout_failed", { step: "payment" })` marks a moment that matters in your app.
+- **Console output** includes `log()` calls and console lines at info level or higher. Debug lines are excluded by default.
+- **Clicks and page changes** are recorded automatically.
+- **Requests** include the duration and status of `fetch` and XHR calls. With trace context propagation, you can follow a request into the backend.
+- **Custom events** mark a step in your app. For example, `track("checkout_failed", { step: "payment" })` marks a failed payment.
 
-The browser keeps the last 10 minutes or 2 MB of them, whichever is reached first, and drops the oldest when it is full. This store is called the ring buffer. Nothing in it is uploaded while a visit is going well. An error, a [trigger](/learn/remote-config/trigger-sequences) or a [capture](/learn/remote-config#captures) uploads what it holds.
-
-So logs and events are context around a problem. They are not a record of everything every user did. Once uploaded, they appear on the session page, on the issue page, and on the **Logs** page.
+Use the session timeline for the sequence of events. Look in **Logs** for individual log records and in **Traces** for request spans.
 
 ### Replay: what the user saw
 
-Replay is a recording of the page itself, rebuilt in the dashboard so you can watch the visit. It follows the same rule as logs and events: it stays in the browser, and a 30 second clip is uploaded with each error. Text typed into form fields is hidden by default. To mask more of the page, choose which pictures it shows and which sessions upload replay, follow [Configure Session Capture](/client/js-sdk/session-capture); every option is on [Session Replay](/client/js-sdk/session-replay).
+Replay reconstructs the page from recorded changes. The browser masks form inputs by default. [Configure Session Capture](/client/js-sdk/session-capture) to hide more of the page, choose which images appear and decide when to upload a recording. See the [replay reference](/client/js-sdk/session-replay) for all options.
 
 ## Which one to use
 
 | You want to | Use | Why |
 |---|---|---|
-| Know how long something takes across all users | `metric("name", ms)` | Counts every visit, cheap to store, works with alerts and SLOs |
-| Count how often something happens | `count("name")` | Same as above. A log line would only be counted on visits that had a problem |
+| Know how long something takes across all users | `metric("name", ms)` | Compare percentiles across visits and set alerts or SLOs |
+| Count how often something happens | `count("name")` | Includes visits that never upload a log |
 | Report a failure your code caught | `captureException(error)` | Becomes an issue with a stack trace and the history before it |
 | Report a failure that does not throw | `captureMessage("...")`, sparingly | Becomes an issue someone will see |
 | Mark a business moment: a failed payment, a completed signup | `track("event_name", { ... })` | Shows on the session timeline, and a trigger can react to it |
-| Leave detail for debugging | `console.info` / `console.warn` / `console.error` | Free while the visit is healthy, there when an error happens |
+| Leave detail for debugging | `console.info` / `console.warn` / `console.error` | Buffered by default and available when a trigger uploads it |
 | Know who a visit belonged to | `setAttribute("user.id", id)` | Stored on the session and on every exception |
 | Split metrics by plan or tenant tier | `setMetricDimension("plan", "pro")` | A small, fixed set of values. Never an id |
 | Follow one action across several requests | `startInteraction("checkout")` | Groups the requests into one trace. See [Distributed Tracing](/client/js-sdk/distributed-tracing) |
@@ -152,7 +146,9 @@ Use a separate project for development and staging, so test traffic does not cha
 
 ### 10. Give the controls people use a stable name
 
-When an interaction or a layout shift is slow, the SDK names the element behind it with a short CSS selector, so a dashboard can show which button is slow. From browser SDK 2.0.3 on, the selector leaves out ids that UI libraries generate on every render (`bits-…`, `radix-…`, React's `:r1:`) and utility classes with variants or arbitrary values. It uses a stable `id`, otherwise `data-testid`, `data-test`, `data-cy`, `data-slot`, `name` or `role`, otherwise plain class names, for the element and up to two of its parents. Give the controls that matter a `data-testid`, or keep the `data-slot` your component library already sets, and a slow click on them reads `button[data-testid="place-order"]` instead of an anonymous `button`. The SDK never uses `aria-label`, text or input values, because those can hold what the user typed or is looking at.
+To identify the control behind a slow interaction or layout shift, give it a stable `id` or `data-testid`. A chart can then show `button[data-testid="place-order"]` instead of just `button`.
+
+Browser SDK 2.0.3 and later build a short selector from the element and up to two parents. They prefer a stable `id`, then `data-testid`, `data-test`, `data-cy`, `data-slot`, `name` or `role`, then plain class names. They skip generated IDs such as `bits-…`, `radix-…` and `:r1:`, along with utility classes that contain variants or arbitrary values. These selectors omit `aria-label`, text and input values, which may contain private information.
 
 ## Identify users and find their sessions
 
@@ -178,13 +174,11 @@ Other attributes work the same way. `setAttributes({ "tenant.id": "acme", plan: 
 
 ### Find a user's sessions
 
-1. Open **Sessions**.
-2. Paste the user id into the search box. Search matches the session id, the IP address and any attribute value.
-3. For an exact match, click **Add filter**, enter the key `user.id`, choose **Equals** and enter the id. You can also click the attribute on any session row to filter by it.
+On **Sessions**, type the user ID in the [filter bar](/learn/logs#searching-logs) to search session IDs, IP addresses and attribute values.
 
-Filters can be **Equals**, **Not equals**, **Contains** or **Not contains**, and several filters combine with AND. They are stored in the URL, so you can share the filtered list.
+To find only sessions for user `42`, type `user.id=42`. Select `42` or **Exactly 42** if the list suggests a different value. Enter accepts the highlighted suggestion, which could be `420`. You can also click an attribute on a session row to fill in the filter.
 
-The same attribute is shown on every exception, so an issue page tells you which users hit the error.
+Use **is**, **is not**, **contains** or **doesn't contain** to narrow the list. All filters must match. Copy the URL to share the results.
 
 ### User ids do not belong in metrics
 
@@ -202,12 +196,12 @@ The defaults collect little from a visit with no problems. When you need more, p
 
 | Situation | What to do |
 |---|---|
-| An error happened | Nothing. The error already has up to 10 minutes of history and a replay clip |
+| An error happened | Open the issue first. Check the timeline and any replay attached to that occurrence. |
 | A failure that does not throw an error | Add a `track()` call for it, then create a trigger from the **Custom event** template. The browser uploads what led up to the event |
 | One customer reports a problem | Start a **capture** for that user |
 | A release, a tenant or a share of users needs watching | Create a rule on the **Data Collection** page that sends console output and requests right away, or records full replay, for that group only |
 | You want a small sample of visits with no problems | Set `baselineSampleRate: 0.01` in `init()`, or click **Use 1% baseline** in the rule editor |
-| A chart shows slow values | Click **Slow sessions** on the chart to open the visits behind them |
+| A chart shows slow values | Select **Slow sessions** when a distribution chart has examples to inspect. |
 | You need a number you do not have | Add a `metric()` or `count()`. Data already stored cannot be split by a dimension that was not recorded |
 | Too much is being collected | Create a rule that keeps a kind of data in the browser or switches it off. A rule can also stop all collection for a broken release |
 
@@ -217,7 +211,7 @@ The defaults collect little from a visit with no problems. When you need more, p
 2. Open the **Data Collection** page and click **New Capture**. Choose **User (user.id)** and enter the id. You can also click **Capture this device** on a session page, or **Capture** on an issue.
 3. Choose how long to capture, how far back to upload, and whether to include replay.
 
-The browser picks the capture up the next time it checks in, which is every five minutes by default. It then uploads what it has kept and sends everything until the capture ends. A capture can run for up to 24 hours, and a project can have 20 active captures.
+The browser checks for captures every five minutes by default and when the tab regains focus. It uploads the available history you requested, then streams the selected signals until the capture ends. A capture can run for up to 24 hours, with at most 20 active captures per project.
 
 ### What the dashboard cannot do
 
@@ -231,10 +225,10 @@ Rules, triggers and captures are explained on [Remote SDK Config](/learn/remote-
 
 - **A user id, an email or an order id as a metric dimension.** Put it on the session with `setAttribute` instead.
 - **`captureMessage` for ordinary events.** It fills the Issues list. Use `track()`.
-- **Counting with log lines.** Logs from visits with no problems never reach the server, so the count is too low. Use `count()`.
+- **Counting with log lines.** Buffered logs can miss healthy visits. Use `count()` to measure how often something happens.
 - **Your own `window` error listener that calls `captureException`.** The SDK already listens. A second report of the same error is dropped as a duplicate when it arrives within a second with the same type, message and stack, and counted as a second occurrence when it differs, for example after wrapping the error.
 - **No `version`.** Release comparisons, regression alerts and per-release targets all need it.
-- **Secrets or personal data in console output, attributes or event names.** They are uploaded with the next error. Keep them out, or set `captureLogs: false`.
+- **Secrets or personal data in telemetry.** Keep them out of console output, attributes and event names. Disabling console capture leaves other signals enabled.
 - **Turning on full recording for everyone to debug one user.** Start a capture for that user instead.
 
 ## Related pages

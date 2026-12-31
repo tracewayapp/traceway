@@ -2,13 +2,13 @@
 
 Monitors answer the question telemetry cannot: is the service reachable from the outside? Traces and logs only exist while requests arrive. A monitor keeps probing on a schedule, so the team learns the site is down before a user tells them.
 
-Everything here lives under **Monitors** in the project sidebar (hidden for browser and mobile projects), in three tabs kept in `?tab=`:
+Everything here lives under **Monitors** in the project sidebar (hidden for browser and mobile projects), which has three pages:
 
-| Tab | Who sees it | What it holds |
+| Page | Who sees it | What it holds |
 |---|---|---|
-| Monitors | Every member | The project's checks. "New Monitor" needs write access on the project. |
-| Status Pages | Organization owners and admins | Public uptime pages for the organization |
-| Post-Mortems | Every member | The project's internal incident write-ups |
+| All monitors (`/monitors`) | Every member | The project's checks. "New Monitor" needs write access on the project. |
+| Status Pages (`/monitors/status-pages`) | Organization owners and admins | Public uptime pages for the organization |
+| Post-Mortems (`/monitors/post-mortems`) | Every member | The project's internal incident write-ups |
 
 The sidebar badge counts the project's monitors that are down right now. The organization's **Monitors** page lists every monitor across all projects with the incident history (see `organization.md`).
 
@@ -94,7 +94,7 @@ An incident is a span of time when something was down, with an optional public s
 
 Where incidents are managed:
 
-- **Status Pages tab > Incidents** on a page: the full paginated history of that page's monitors plus its manual incidents. Expand a row to rename it, post updates, open or write the post-mortem, and resolve or delete manual incidents.
+- **Status Pages > Incidents** on a page: the full paginated history of that page's monitors plus its manual incidents. Expand a row to rename it, post updates, open or write the post-mortem, and resolve or delete manual incidents.
 - **The monitor page**: that monitor's incidents.
 - **Organization > Monitors**: every incident in the organization that was open at any point in the selected range.
 
@@ -125,7 +125,7 @@ The data is cached for 30 seconds and the page refreshes itself every minute. An
 
 Internal write-ups of an incident: what happened, the impact, the timeline, the root cause and the follow-ups. They belong to one project, so opening one under a different project answers not found. They never appear on a status page.
 
-- **Creating**: a dialog asks only for a title, creates the document and opens the editor. It can be started from the Post-Mortems tab, from an incident on the monitor page, or from an incident on a status page's history (which pre-links that incident).
+- **Creating**: a dialog asks only for a title, creates the document and opens the editor. It can be started from the Post-Mortems page, from an incident on the monitor page, or from an incident on a status page's history (which pre-links that incident).
 - **Editor**: rich text with a **Rich text / Markdown** toggle. Type `/` for headings, lists, tables and code blocks. Content is Markdown, up to 200 KB.
 - **Tags**: lowercased, up to 20 per document, 50 characters each.
 - **Incident link**: optional, one post-mortem per incident. The picker offers the project's own monitor incidents plus the organization's manual status page incidents that have no post-mortem yet. Linked incidents show a link to the document everywhere they appear. Deleting the incident or monitor only severs the link.

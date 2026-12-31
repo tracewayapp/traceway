@@ -13,7 +13,7 @@ Traceway instruments Next.js on two sides:
 - **Frontend (Browser)**: uncaught errors, render errors, and session recording via [`@tracewayapp/react`](https://www.npmjs.com/package/@tracewayapp/react).
 - **Backend (Server)**: request traces, database spans, and server-side exceptions via OpenTelemetry.
 
-The two work side by side under separate Traceway projects. Use an **OpenTelemetry** project for the server and a **React** project for the browser; swapping those tokens causes backend endpoint, task, and span data to be discarded.
+Use an **OpenTelemetry** project for the server and a **React** project for the browser. If you send server spans to the React project, Traceway stores them there without creating endpoints, tasks or AI traces. Check the tokens if you see errors without the requests that caused them.
 
 ---
 
@@ -463,7 +463,7 @@ With the setup above, OTel captures the following automatically:
 | Outgoing `fetch()` | Outgoing HTTP request spans (auto via `instrumentation-undici`) |
 | Node.js runtime metrics | Event loop, heap, and GC. No HTTP server histogram, see [Verify it worked](#verify-it-worked) |
 
-Root SERVER spans become **Endpoints** in Traceway (e.g., `GET /api/users/[id]`), CONSUMER spans become **Tasks**, child spans become **Spans**, and exception events become **Issues**.
+Traceway lists incoming HTTP requests under **Endpoints**, `CONSUMER` spans under **Tasks** and exceptions under **Issues**. Open **Traces** to see how the spans fit together. See [Span Mapping](/client/otel/traces#span-mapping) for the full rules.
 
 #### Prisma auto-instrumentation
 

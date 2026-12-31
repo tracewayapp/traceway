@@ -6,14 +6,13 @@ import { Callout } from "nextra/components";
 
 # SDK Performance
 
-Traceway's SDKs are built to stay out of your app's way. This page says what they do on your main thread, the limits they keep to, and what they cost, measured on the same app with and without the SDK.
+We measured the same app with and without Traceway to see how replay affects startup, CPU, memory and uploads. Use the results below to choose what to record, then check performance on the devices your users have.
 
 ## The short version
 
-- **Replay works off your main thread.** On Android, iOS and Flutter the SDK reads the screen once per capture on the main (UI) thread, a read of about 1–2 ms on Android, 2–4 ms in Flutter and 8 ms on iOS on our test machines, and builds, compresses and uploads the frame on a thread of its own. In the browser, rrweb records page changes as they happen, and picture copies and compression run in a Web Worker.
-- **Hard limits.** At most 5 captures a second, only when something on screen changed, and a tenth of the main thread at most: a read starts only while the last second's reads took under 100 ms, and a slower one is paid back before the next. When your app is busy, the SDK skips captures and slows down instead of queueing work behind your code.
-- **It never takes your app down.** Every SDK call, hook and timer contains its own failures. Your app's own errors and crashes still reach your handlers, unchanged.
-- **Without replay, close to nothing.** Errors, logs, traces and metrics added no main-thread time we could measure on any platform, and no CPU in the browser, on Android or in Flutter. On iOS the SDK holds about 25 MB of memory and added about 2 s of CPU over a 75-second scroll.
+- **Mobile replay.** For each wireframe, the SDK reads the screen on the UI thread. On our test machines, a read took about 1–2 ms on Android, 2–4 ms in Flutter and 8 ms on iOS. The recorder captures changes up to five times per second. If reads use up the 100 ms budget for a second, the next capture waits.
+- **Browser replay.** rrweb records page changes on the main thread. The SDK moves compression and image processing to a Web Worker when the browser and the page's security policy allow it.
+- **With replay off**, we found no measurable increase in main-thread time on Android, iOS or Flutter. On iOS we saw about 25 MB more memory use and 2 additional seconds of CPU time during a 75-second scroll.
 
 ## What it costs
 
@@ -28,17 +27,19 @@ Traceway's SDKs are built to stay out of your app's way. This page says what the
 | **Replay on**: upload, every session streamed with pictures | 130–255 KB a minute | 120–280 KB a minute | About 175 KB a minute; 1.5 MB a minute while scrolling a picture grid | 80–475 KB a minute |
 
 <Callout type="info">
-Measured on a small shop app over scripted sessions (browsing, a product page, search, a live chart, a long feed, checkout), five repeats per setting, each against the same app built without the SDK. The machines are GitHub Actions runners: headless Chromium, Android emulators, an iPhone Simulator and a Linux desktop, all slower than a real phone, so a real device spends less time per capture. The replay figures are for the heaviest setting, every session streamed with pictures. With the default buffer mode, replay stays in memory and uploads only a 30-second clip when an error happens.
+We ran five trials per setting on a small shop app. The script covered browsing, product search, a live chart, a long feed and checkout. Each trial had a baseline run without the SDK. We used headless Chromium, Android emulators, an iPhone Simulator and a Linux desktop on GitHub Actions runners. Results on physical devices will vary.
+
+For the replay measurements we streamed every session with images. By default, the SDK buffers replay on the device and uploads a clip of up to 30 seconds when an exception occurs.
 </Callout>
 
 ## Lowering the cost
 
-- **Capture rate:** in an app, `fps` sets the most captures a second, from 1 to 5 (5 by default). A screen that redraws all the time, such as a live chart, needs fewer.
-- **Pictures:** `replay.images` set to `off`, or kept at its `wifi` default, removes most of replay's upload, and on iOS most of its CPU while picture grids scroll.
-- **Fewer sessions:** keep the default buffer mode, or stream only a share of sessions with a [Data Collection rule](/learn/remote-config) (`replay.mode: "stream"`, `replay.sessionSampleRate: 0.1`).
-- **Hide what you don't need:** a masked or blanked region costs nothing extra and records less.
+- Lower `fps` on mobile if the screen redraws constantly, for example on a live chart. The default is 5. Try 1 or 2 and check whether you can still follow the interaction.
+- Set `replay.images` to `off` to keep images out of wireframes. The default, `wifi`, still includes image copies on unmetered mobile connections. Image processing accounted for much of the CPU time when scrolling the iOS picture grid.
+- Keep the default buffer mode or stream a sample of sessions. For example, set `replay.mode` to `"stream"` and `replay.sessionSampleRate` to `0.1` in a [Data Collection rule](/learn/remote-config) to stream 10% of sessions.
+- Mask or hide regions you don't need in replay.
 
-Every option is on each platform's Configure Session Capture page: [JavaScript](/client/js-sdk/session-capture), [Android](/client/android/session-capture), [iOS](/client/ios/session-capture) and [Flutter](/client/flutter/session-capture).
+For setup instructions, see [JavaScript](/client/js-sdk/session-capture), [Android](/client/android/session-capture), [iOS](/client/ios/session-capture) or [Flutter](/client/flutter/session-capture).
 
 ## Related pages
 

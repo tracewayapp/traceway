@@ -6,50 +6,46 @@ description: "View servers, issues, monitors, projects and on-call activity acro
 
 import { Callout } from "nextra/components";
 
-Every other page in Traceway is scoped to one project. The organization pages are the ones that are not: they put every project, server, issue, trace, log, monitor, and open on-call page of your organization one sidebar click apart.
-
-They answer the questions a project view cannot. Which box is about to run out of memory? What is already paging someone? Is anything on fire anywhere?
+Use **Overview** to find projects with open pages, failing monitors or exhausted error budgets. From there you can open a project or follow a request across services in the same organization.
 
 <img src="/organization-overview.png" alt="The organization Overview: a card per project with its requests, success rate, errors and open alerts, and below them the servers with a health bar and a table grouped by Kubernetes cluster" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={3584} decoding="async" fetchPriority="high" />
 
 ## Getting there
 
-Open the project picker at the top of the sidebar. It lists your organizations, each with **Overview** first and its projects below. **Overview** opens the organization's pages, a project opens that project's dashboard. The gear next to an organization opens its settings, and the pencil next to a project opens that project's settings.
+Open the project picker at the top of the sidebar and select **Overview** under the organization name. If you're searching for a project, clear the search first. To return to a single project, select its name in the picker.
 
 <img src="/organization-switcher.png" alt="The project picker, with the organization's Overview first, its projects below it, and a New Project button" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
-The sidebar stays where it is and switches to the organization's pages: **Overview** and **Issues** at the top, then **Explore** with **Traces**, **Logs**, **Dashboards** and **Service Map**, **Monitoring** with **Monitors** and **On-Call**, and **Configuration** with **Organization Settings**. Each page covers all of the organization's projects. The **Monitors** badge counts monitors currently down and the **On-Call** badge counts open pages, across the whole organization. Pick a project from the project picker, or select a row on any of the pages, to get back into a project.
+Every member can open **Overview** for an organization with two or more projects. If your first organization has several projects, you land here after signing in. With one project you go straight to its dashboard.
 
-After signing in you land on the Overview automatically when your first organization has more than one project. With a single project you go straight to that project's dashboard, since an overview of one thing is not worth a click. That organization has no organization pages at all: the project picker lists it as a plain heading, and opening `/organization` for it sends you into the project.
+The sidebar now shows organization-wide pages. The **Monitors** badge counts monitors that are down, and the **On-Call** badge counts open pages. Organizations with only browser or mobile apps have no **Monitors** item or server list.
 
-The sidebar also adapts to what the organization contains. Servers and monitors are backend features, so when every project is a browser or mobile app the **Monitors** item and the list of servers disappear.
-
-Every organization member can open these pages, read-only members included. They show the projects you can already see, so they grant no access you did not have.
-
-<Callout type="info">
-  The pages are per organization, not global. If you belong to more than one,
-  each has its own set; switch between them from the same menu.
-</Callout>
+Owners and admins can open **Organization Settings** from the sidebar or the gear next to the organization in the picker. The pencil next to a project opens **Project Settings**.
 
 ## Overview
 
-The Overview has a card for every project, the ones that need attention first. A card shows the last 24 hours: requests, success rate and errors for a backend, sessions, the share of them without an error, and errors for a browser or mobile app. Below the numbers are the requests or sessions of each hour in blue, the errors of each hour in red when there were any, and what is wrong right now: open on-call pages, monitors that are down, and SLOs that used up their error budget. Select a card to open the project, or one of its problems to go straight to it.
+Projects that need attention appear first. Each card shows the last 24 hours of activity, with traffic in blue and errors in red.
+
+- **Backends** show requests, success rate and errors.
+- **Browser and mobile apps** show sessions, the percentage of sessions without errors and the error count.
+
+Select a card to open the project. To investigate a problem directly, select an open on-call page, a monitor that's down or an SLO that has run out of error budget.
 
 <img src="/organization-projects.png" alt="The project cards of the organization Overview: Shoply API is down with open pages listed on its card, Shoply Storefront is degraded, and the other projects have no alerts" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
-When no server has reported for seven days, or every project is a website or an app, there is no **Servers** list and each project gets a wide row instead. A row also shows how fast the project is: the 95th percentile response time of a backend, the 75th percentile [Largest Contentful Paint](/learn/rum) of a website, or the 75th percentile cold start of an app. A project that received nothing in the last 24 hours says so and links to its **Connection** page.
+If no server has reported in seven days, the page switches to wide project rows. The rows also show response time (p95) for backends, [Largest Contentful Paint](/learn/rum) (p75) for websites and cold start time (p75) for Flutter, Android and iOS. The React Native SDK doesn't report cold start time.
+
+If a project has received no data in the last 24 hours, its row links to **Connection** so you can check the setup.
 
 ## Servers
 
-The **Servers** list below the project cards is a live view of every server reporting into the organization over the last 30 minutes. One row per distinct `server_name`, per project.
-
-Rows come from server metrics, not from any registry, so a server appears when it starts reporting and disappears when it stops. The list itself stays on the page for seven days after the last server reported. Nothing to register, nothing to clean up.
+**Servers** shows one row per `server_name` per project. Rows appear automatically when a server sends host metrics and drop out after 30 minutes without a report.
 
 ### Fleet health
 
-The bar under the heading is the summary you read first: one segment per health state, sized by how many servers are in it, worst first. The line above it says how many servers need attention, and the chips beside it carry the counts. Selecting a chip filters the table to that state; select it again to clear the filter.
+The bar shows how many servers are in each health state. Select a state to filter the table. Select it again to clear the filter.
 
-The page refreshes itself every minute, and **Refresh** forces it. A refresh that fails leaves the last good snapshot on screen with a warning rather than blanking the page, and on every organization page, if one project's telemetry cannot be read the others still render with a notice.
+The page refreshes every minute. Select **Refresh** to update it immediately. If a refresh fails, the page keeps the last snapshot and shows a warning.
 
 ### Columns
 
@@ -72,7 +68,7 @@ Hosts running the [Traceway OTel Agent](/client/otel/host-agent) or any OpenTele
 
 ### Health states
 
-Each row carries a state, computed from the latest values:
+Traceway checks when the server last reported before it checks the utilization thresholds.
 
 | State | Condition |
 |---|---|
@@ -81,11 +77,11 @@ Each row carries a state, computed from the latest values:
 | **Stale** | No metric in the last 3 minutes, whatever the last values were |
 | **Healthy** | Everything else |
 
-Rows sort worst-first inside their group, and the health bar reads the same way: critical, then stale, then warning, then healthy. Stale outranks warning deliberately. A server that stopped talking is a bigger unknown than one running warm.
+Within each group, the table lists critical servers first, followed by stale, warning and healthy servers.
 
 ### The metadata line
 
-Under each server name is whatever the telemetry knows about it: the project, the host name when it differs from the server name, OS and architecture, cloud region, the Kubernetes node, and whether the numbers came from the OTel Agent or the SDK. All of it comes from resource attributes on the metrics themselves (see [Resource Attributes](/client/otel/metrics#resource-attributes)), so richer instrumentation means a more useful line, and nothing needs configuring in Traceway.
+The line below a server's name identifies the project and metric source. It also shows the host name if it differs from the server name, plus any OS, architecture, cloud region and Kubernetes node details sent as [resource attributes](/client/otel/metrics#resource-attributes).
 
 ### Search, filter, group
 
@@ -98,48 +94,50 @@ Grouping defaults to project. When any server carries a `k8s.cluster.name` attri
 
 ### Clicking through
 
-Selecting a row opens that server's dashboard: the project's dashboards page, scoped to that one `server_name`, over the last 30 minutes. If the project has the **OTelemetry Server Agent** dashboard installed, that tab opens directly.
+Select a server to open the project's dashboards filtered to that `server_name` over the last 30 minutes. If the project has the **OTelemetry Server Agent** dashboard installed, it opens directly.
 
-The scope is a normal URL parameter (`?server=<name>`), so the link is shareable and the page keeps the filter while you change the time range. Clear it from the instance picker in the dashboard header. See [Dashboards](/learn/dashboards#filtering-by-instance).
+The scope is a normal URL parameter (`?server=<name>`), so the link is shareable and the page keeps the filter while you change the time range. Remove the **Instance** filter above the widgets to clear it. See [Dashboards](/learn/dashboards#filtering-by-instance).
 
 ## Issues
 
 <img src="/organization-issues.png" alt="The organization Issues page: recently active issues from every project" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
-Issues from every project in the selected time range, with the project each belongs to. The page works like the project-level [Issues](/learn/issues) page: a time range picker (last 24 hours by default), a search box that matches issues, messages, or both, sortable **Events** and **Last seen** columns, and pagination. The counter next to the title is the total across the organization for that range. Every project contributes its own top groups and the page is cut from their merged order, so a page here is exactly what one combined project would show. Selecting a row opens the issue in its project, where you archive it.
+Search for errors, messages or both across projects. The count next to the title covers the selected time range, which defaults to the last 24 hours. Sort by **Events** to find frequent problems or **Last seen** to find recent ones. Select a row to open the [issue](/learn/issues) in its project.
 
 ## Traces, Logs, Dashboards and Service Map
 
-The **Explore** group of the sidebar holds the same tools a project has, across every project of the organization.
+Use **Explore** to follow a request across projects.
 
 - **Traces** lists the requests that pass through more than one project, with the time each service spent in them. Change the **Projects** filter to **Any number of projects** to see all of them.
 - **Logs** is one stream of log lines from every project. The buttons above it show how many lines each project has and narrow the list to one. The [filter bar](/learn/logs#searching-logs) takes a level, service, trace ID and attributes, with the same operators and suggestions as a project's Logs.
 - **Dashboards** lists every dashboard of the organization and the projects that show it. Search by name or filter by project.
-- **Service Map** shows which service calls which, and the databases, queues and hosts they depend on. Dots move along the connections: closer dots mean more calls, faster dots mean quicker answers, and red dots are failed calls. Choose a service to see its connections and open its traces. **Cards** shows the project, calls and failures of every service, **Tiles** fits more services on the screen, with zoom and an overview to move around in. The button next to them pauses the dots.
+- **Service Map** shows how services connect to one another and to databases, queues and hosts. Select a service to see its connections and traces. Use **Cards** to compare calls and failures or **Tiles** to fit more services on screen.
 
-A [trace](/learn/traces) has its own service map above its spans: where the request started, which services it reached and how long each call took.
+On the map, closely spaced dots mean more calls. Faster dots mean shorter response times. Red dots indicate failed calls. You can pause the animation beside the view controls.
+
+Open a [trace](/learn/traces) to see the service map for that request and how long each call took.
 
 ## Monitors
 
 <img src="/organization-monitors.png" alt="The organization Monitors page: every monitor across projects with status, uptime and average latency, plus recent incidents" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
-Every [monitor](/learn/monitors) in the organization in one sortable list: type, project, current status, 30-day uptime, 30-day average latency, and last run. Search narrows the list by name, project, or target, and the type dropdown keeps only HTTP, TCP, or browser monitors. The counters next to the title show how many monitors there are and how many are down right now. Monitors deliberately carry no time filter, like the project page.
+Compare the status, 30-day uptime, average latency and last run of each [monitor](/learn/monitors). Search by name, project or target, or filter by monitor type (HTTP, TCP or browser).
 
-Underneath is the organization's incident history across monitors and status pages, with its own time range picker (last 3 months by default), a search over title, monitor, status page, and error message, and pagination. An incident is listed when it was open at any point in the range, so the ongoing ones are always there, marked as such.
+The incident history below the list includes both monitor and status page incidents. It shows any incident that was open during the selected range, which defaults to the last three months. Search by title, monitor, status page or error message.
 
-Uptime excludes missed probes, so a window where Traceway itself was down reads as unknown rather than as a fabricated 100%.
+Missed probes don't count toward uptime. A period with no completed probes has unknown uptime.
 
 ## On-Call
 
 <img src="/organization-on-call.png" alt="The organization On-Call page: every page that still needs acknowledgement or resolution, across projects" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={2000} decoding="async" loading="lazy" />
 
-Pages from every project: title, project, severity, status, and when each was opened. It is the same queue as the [On-Call](/learn/on-call) page, without the per-project filter, and it refreshes itself every minute. The status chips switch between all active, open, acknowledged, and resolved pages; the search box matches subject and rule name; the time range picker filters by when a page was opened and defaults to the last month, wide enough that an ageing open page does not quietly fall off the screen. Acknowledged pages stay active until they are resolved. Selecting a row opens the page in its project.
+The [On-Call](/learn/on-call) queue refreshes every minute. **Active** includes both open and acknowledged pages. Select a status or search by subject or rule name, then select a page to open it in its project.
+
+The time filter uses the date the page opened. If an unresolved page is missing, widen the range beyond the default of one month.
 
 ## Multi-organization setups
 
-A user can belong to several organizations, and each carries its own organization pages, members, dashboards, teams, schedules, and escalation policies. Nothing is shared across the boundary, which is what makes an organization the right shape for an agency's clients or a company's independent business units.
-
-Within one organization, prefer more projects over more organizations. Projects are the isolation boundary for telemetry, but the organization pages, dashboards, on-call rotations, and status pages are all organization-wide, so splitting a fleet across organizations means giving up exactly the view that makes a fleet manageable.
+Use the project picker to switch organizations. Each has its own members, dashboards, teams, schedules and escalation policies. Keep related projects in one organization if you want to monitor them together. Separate organizations work well for clients who need independent access and on-call rotations.
 
 ## Next steps
 

@@ -1,14 +1,14 @@
 # Alerts
 
-Alerts are how Traceway tells people that something happened. They live under **Alerts** in the project sidebar (`/notifications`), in three tabs kept in `?tab=`:
+Open **Alerts** in the project sidebar. Start with **Channels**, then create a rule that uses the channel.
 
-| Tab | What it holds |
+| Page | What it holds |
 |---|---|
-| **Channels** (default) | Where notifications go. Create a channel first, then attach rules to it. |
-| **Rules** | When to notify. Each rule watches one condition and sends to exactly one channel. A channel can serve many rules. |
-| **History** | Every notification that was sent, with its status |
+| **Channels** (`/notifications`) | Where notifications go. Create a channel first, then attach rules to it. |
+| **Rules** (`/notifications/rules`) | When to notify. Each rule watches one condition and sends to exactly one channel. A channel can serve many rules. |
+| **History** (`/notifications/history`) | Notification outcomes, including failed deliveries |
 
-Rules and channels belong to a project and only see that project's data. Channels have their own On/Off switch, and a rule only runs while its channel is on. Changing them needs write access on the project. Browser and mobile projects offer New Issue, Metric Threshold, Metric Release Regression and the two SLO rule types. See [rum.md](rum.md) for release/device-mix comparisons, effective sample-size gates, delayed client uploads and frontend objectives.
+Rules and channels belong to a project and only see that project's data. Channels have their own On/Off switch, and a rule only runs while its channel is on. Changing them needs write access on the project. Browser and mobile projects offer New Issue, Metric Threshold, Release Regression and the two SLO rule types. See [rum.md](rum.md) for release/device-mix comparisons, effective sample-size gates, delayed client uploads and frontend objectives.
 
 ## Channels
 
@@ -56,17 +56,23 @@ The numbers in brackets are what the evaluator uses when a setting is missing. T
 | **Task Duration** | A task's P95 duration exceeds a threshold | Task or `*`, threshold 30000 ms, lookback 30 min | Warning |
 | **Task Failure Rate** | The share of task runs with an exception on their own span exceeds a percentage | Task or `*`, threshold 10%, lookback 60 min, min executions 5 | Warning, Critical at 2x |
 | **Metric Threshold** | An aggregated metric violates a comparison. No data in the window, no alert. | Metric, aggregation (avg, max, min, sum, p95, p99, last), operator (gt, gte, lt, lte, eq), value 90, lookback 5 min | Warning, Critical when 20% past the value, recovery Info for a grouped series |
+| **Release Regression** | The newest release regresses against the busiest eligible earlier release. With **Compare Within**, each segment alerts separately. | Metric, aggregation (p75), threshold 20%, minimum 100 observations, lookback 180 minutes | Warning, Critical above twice the threshold |
 | **No Data** | No telemetry of a kind for N minutes. `any` fires only when all four kinds are silent. | Data type (any, endpoints, exceptions, metrics, tasks), 10 min | Critical |
 | **AI Trace Cost** | One AI call costs at least the threshold | Trace name or `*`, $0.50 | Warning, Critical at 3x |
 | **AI Conversation Cost** | One conversation's cost over 24 hours reaches the threshold | $5 | Warning, Critical at 3x |
 | **AI Flagged Content** | An AI call matches a flagged term. The terms come from the project's AI settings. | Optional term list (empty means any flagged match) | Warning |
 | **Monitor Down** | Any monitor in the project goes down, plus a recovery notice when it comes back | None | Critical, recovery Info |
-| **SLO Burn Rate** | An SLO spends its error budget faster than the threshold over both the long and the short window, plus a recovery notice once either window calms down. Fires on the transition only. | SLO, long window 60 min, short window 5 min, threshold 14.4x; presets Fast 14.4x 1h/5m, Slow 6x 6h/30m, Long 1x 3d/6h; both windows round up to whole slices of a metric SLO | Warning, Critical at 2x the threshold, recovery Info |
-| **SLO Budget Consumed** | An SLO has used at least a share of its window's error budget, plus a recovery notice when the budget recovers. Fires on the transition only. | SLO, consumed 80% | Warning, Critical at 100%, recovery Info |
+| **SLO Burn Rate** | Both windows reach or exceed the threshold. Fires once and recovers when either window drops below it. | SLO, long window 60 min, short window 5 min, threshold 14.4x. Presets are Fast (14.4x, 1h/5m), Slow (6x, 6h/30m) and Long (1x, 3d/6h). Metric SLO windows round up to whole slices. | Warning, Critical when the long window reaches twice the threshold, recovery Info |
+| **SLO Budget Consumed** | The SLO has used at least the configured share of its error budget. Fires once and recovers when the share falls below the threshold or the window has no data. | SLO, consumed 80% | Warning, Critical at 100%, recovery Info |
 
 Metric Threshold supports a `tags` filter and `groupBy` dimensions. Without grouping, aggregation spans the matching series; prefer `max` (or `min` for lower-is-bad metrics) where one bad host could hide in an average.
 
-With Group By Tags (`groupBy`) each combination of those tag values is evaluated as its own series. Each breaching series alerts on its own, with its own cooldown and escalation page (up to 50 per evaluation, the rest in one "N more series" notice). Once a series it alerted on is back within the threshold, the rule sends an Info recovery notice, or on an escalation channel resolves that series' page. A series that stops reporting stays firing until it has had no data for an hour while other series of the metric still report; then the rule closes its alert with a "stopped reporting" notice. Incomplete scans keep missing series open. A distribution series below its minimum observation count stays open until it can be judged. The summary clears when a complete scan finds data and every reported series is within the threshold.
+With **Group By Tags** (`groupBy`), each tag combination has its own cooldown and escalation page.
+
+- Each evaluation can alert on up to 50 series individually. The remaining breaches go into one “N more series” notice.
+- When a series recovers, Traceway sends an Info notice or resolves that series' escalation page.
+- A silent series stays open for an hour while other series still report, then closes with a “stopped reporting” notice. An incomplete scan, a silent metric or too few observations to evaluate a distribution can leave an alert open.
+- The summary clears when a complete scan finds data and all reported series are within the threshold.
 
 Apdex uses fixed bands: satisfied up to 750 ms, tolerating up to 1500 ms, anything slower or a 5xx is frustrated. Apdex = (satisfied + tolerating / 2) / total.
 
@@ -77,15 +83,16 @@ Apdex uses fixed bands: satisfied up to 750 ms, tolerating up to 1500 ms, anythi
 - **Polled**: everything else, every 60 seconds by default (self-hosted: `NOTIFICATION_POLL_SECONDS`).
 - **SLO rules** are polled too, but read the SLO's precomputed buckets (refreshed every `SLO_POLL_SECONDS`, 60 by default) instead of raw telemetry, and they are evaluated during their cooldown so a recovery notice is never delayed by it. A recovery notice does not restart the cooldown.
 
-Cooldowns differ by kind:
+Most polled rules skip evaluation during cooldown. Grouped Metric Threshold rules keep checking other series and recoveries. Release Regression checks every poll and remembers which releases and segments it has already reported.
 
-- **Polled rules** have one cooldown per rule. After it fires, it is not evaluated again until the cooldown ends. This cooldown survives restarts.
-- **Ingest rules** cool down per item: per exception hash, trace name or conversation. Two different new errors a minute apart both alert. The same error does not alert again within its cooldown. This cooldown survives restarts too. Backend instances share the cooldowns of polled and ingest rules, so each alert is sent once. Metric Threshold rules with Group By are the exception: a series that recovers and breaches again within its cooldown, or that was only counted in the "N more series" notice, can alert early from another instance or after a restart.
+- **Ingest rules** track the cooldown per issue fingerprint, trace name or conversation. Two different new errors can alert a minute apart.
+- **Restarts and replicas.** The main database holds cooldowns across instances. For grouped metrics, a recovered series or one included only in the summary can alert early after a restart or on another instance.
+
 - **Monitor Down** has no cooldown: it alerts once when a monitor goes down and once when it recovers. Each new outage alerts immediately; use the monitor's consecutive-failure threshold to reduce flapping alerts. If one rule's alert cannot be queued, the monitor still changes state and the other rules still alert; that rule's history shows the notification as failed with the reason.
 - The cooldown cannot be 0. Empty or 0 becomes 15 minutes.
 - **Changing** a rule's type, channel or condition resets its cooldown and its per-item memory, so the new settings apply at once. Renaming it, changing its cooldown or severity, or toggling it does not.
 
-Delivery goes through a durable queue. Failed sends are retried after 1, 5, 15 and 60 minutes, five attempts in all. A queued message keeps the channel settings it was sent with.
+Queued notifications keep the channel settings in effect when the rule fired. Temporary failures get up to four retries after 1, 5, 15 and 60 minutes. Permanent rejections fail immediately.
 
 ## Disable versus snooze
 
@@ -99,12 +106,12 @@ The Rules table shows each rule's status as **On**, **Off** or **Snoozed**.
 
 ## History
 
-The History tab lists every notification with severity, rule, subject (linking to the page it is about), channel, status and time. It has search and a time range. Statuses:
+The History page lists every notification with severity, rule, subject (linking to the page it is about), channel, status and time. It has search and a time range. Statuses:
 
 | Status | Meaning |
 |---|---|
 | Sent | Delivered. On an escalation channel, a page was opened. |
-| Failed | All retries failed. The error is kept. |
+| Failed | The notification could not be queued, retries ran out, or the destination rejected it permanently (for example, HTTP 404 from a webhook). Check the recorded error. |
 | Deduped | An escalation alert folded into a page that was already open |
 
 History opens on the last 7 days.

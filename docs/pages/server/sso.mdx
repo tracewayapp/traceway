@@ -160,25 +160,29 @@ With Docker, a container keeps the environment it was created with. Recreate it 
 
 ## Step 3: Let your team in
 
-A self-hosted instance is invite-only once it has an organization, and SSO does not change that. You can sign in with SSO right away if your provider account has the same email address as your Traceway account. A colleague who has no Traceway account yet, and no pending invitation, is sent back to the login page with:
+After you create the first organization, people with an existing Traceway account can sign in through a provider that returns the same email address. For new teammates, send an invitation or enable [automatic account creation for OIDC](#auto-creating-oidc-users).
+
+### Invite each person
+
+1. Open **Organization Settings > Team Members**. You can get there from the gear next to your organization in the project picker.
+2. Select **New Invitation**, enter the person's email address and choose a role.
+3. Ask them to follow the link in the email. They can then sign in through any configured provider that returns the invited address.
+
+A new teammate can also choose **Continue with …** on the login page if the provider confirms their address. Traceway creates their account and shows the pending invitation on the setup page. They still need to accept it.
+
+| Provider | How Traceway checks the address |
+| --- | --- |
+| GitHub | Traceway accepts the address returned by the provider |
+| Google | `verified_email` or `email_verified` is true |
+| OpenID Connect | `email_verified` is true |
+
+If the provider omits the claim or the address doesn't match a pending invitation, a new user can see this message.
 
 ```
 This server is invite-only. Ask an admin to invite you.
 ```
 
-There are two ways to let people in.
-
-### Invite each person
-
-Works with every provider.
-
-1. Open the project picker at the top of the sidebar and click the gear next to your organization, then go to **Team Members**.
-2. Click **New Invitation**, enter the person's email address and pick a role.
-3. The person accepts the invitation from the email.
-
-From then on they can use the **Continue with ...** button, as long as their provider account has the email address you invited.
-
-An invited person can also skip the email and click **Continue with ...** on the login page, when the provider confirms their address: GitHub always does, Google through `verified_email`, OpenID Connect providers through the `email_verified` claim. Traceway creates their account and shows the invitation on the setup page, where they accept it. A provider that does not confirm the address, such as Microsoft Entra ID, sends them back with `invite_required`, and they accept the invitation from the email instead.
+Check the invited address and use the emailed link if the provider doesn't confirm it.
 
 ### Auto-creating OIDC users
 
@@ -376,13 +380,11 @@ Browser ──► /api/auth/start/github
                                 for brand-new users)
 ```
 
-When the provider sends someone back, Traceway finds their account in this order:
+When the provider redirects the user back, Traceway first checks the provider's user ID. If this is the first sign-in through that provider, Traceway looks for an existing account with the same email address and links it. Any existing password still works when password login is enabled.
 
-1. **By provider identity.** Someone who signed in with this provider before is recognized by the provider's user ID and logged in.
-2. **By email address.** If an account with the same email exists, for example one that was created with a password, the provider identity is linked to it. Both ways of signing in work from then on.
-3. **New user.** Otherwise an account is created, if the instance allows it. A self-hosted instance that already has an organization does not, unless [auto-creating OIDC users](#auto-creating-oidc-users) is on. The person is sent back to the login page with `invite_required`.
+If neither lookup finds an account, Traceway checks whether the person can create one. On an invite-only instance, a [pending invitation with a confirmed email](#invite-each-person) or [OIDC auto-creation](#auto-creating-oidc-users) lets a new user continue. Otherwise the login page shows `invite_required`.
 
-A person who ends up with an account but no organization is sent to `/finish-setup` to create one. On a self-hosted instance that is the very first user. In cloud mode (`CLOUD_MODE=true`) it happens to every new email, because sign-up is open there.
+A user without an organization goes to `/finish-setup`. They can accept a pending invitation or create an organization when the instance allows it.
 
 ## Environment variables
 
@@ -428,7 +430,7 @@ A failed sign-in ends on the login page with one of these messages. The backend 
 
 | Message on the login page | Cause | Fix |
 |---|---|---|
-| This server is invite-only. Ask an admin to invite you. | `invite_required`: the email has no Traceway account and the instance already has an organization | [Invite the person](#invite-each-person), or turn on [auto-creation](#auto-creating-oidc-users) |
+| This server is invite-only. Ask an admin to invite you. | `invite_required`. Traceway couldn't find an account or confirm a pending invitation for this sign-in. | [Check the invitation](#invite-each-person) and use the emailed link if the provider doesn't confirm the address. |
 | We couldn't read an email address from that account. Please make sure it has a verified email and try again. | `oauth_no_email`: the provider sent no email address | Give the user an email at the provider, and allow the `email` scope for the client |
 | Sign-in failed. Please try again. | `oauth_failed`: the provider refused, the person cancelled, the callback URL or client secret is wrong, more than 10 minutes passed at the provider, or a GitHub account has no verified primary email | Compare the callback URL and the secret with [step 1](#step-1-register-traceway-with-the-provider), then try again |
 
@@ -448,6 +450,7 @@ Traceway fetches the discovery document once, when it starts. If that fails, OID
 - The callback hands the session token back in the URL fragment (`#token=...`), so it never reaches the backend logs or a TLS-terminating proxy as a query string.
 - The cookie used during the round trip is `HttpOnly` and `SameSite=Lax`, lives for 10 minutes, and is marked `Secure` when `APP_BASE_URL` starts with `https://`. It holds a signed session ID only. The provider session itself is stored in the main database.
 - `OAUTH_SESSION_SECRET` is the signing key of that cookie. Changing it breaks sign-ins that are in progress at that moment and nothing else. Sessions that were already issued are signed with `JWT_SECRET`.
-- Accounts are matched by the email address the provider reports. Signing in links the provider identity to the account with that email without checking an `email_verified` claim, so connect only a provider whose email addresses you trust. Two things do need the provider to confirm the address (GitHub always does, Google through `verified_email`, OpenID Connect providers through `email_verified`): creating an account for an invited email on an invite-only instance, and seeing or accepting invitations without the emailed link. A login to an account that has a password never counts as confirming it, since the password may not be the address owner's.
+- **Choose a provider you trust to report email addresses.** When linking an existing account by email, Traceway accepts the provider’s address even if the provider omits `email_verified`.
+- **Invitation checks are stricter.** To view or accept a pending invitation without its emailed link, the account needs a verified address. SSO can verify it only for an account without a password, and only if [the provider confirms it](#invite-each-person).
 - A user created through SSO has no password. Password login for that account fails until the person sets one with **Forgot password?** on the login page.
 - Role mapping never makes anyone an `owner`.

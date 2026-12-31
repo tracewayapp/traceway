@@ -280,7 +280,7 @@ Logs are sent in batches every few seconds, and the stored timestamp is the time
 
 ## Background Tasks
 
-A job appears under **Tasks** when its span has kind `:consumer`. A root span with the default kind is dropped.
+Set the span kind to `:consumer` to list a background job under **Tasks**. With the default kind, you can still find the span under **Traces**.
 
 ```elixir
 Tracer.with_span "cleanup-expired-sessions", %{kind: :consumer} do

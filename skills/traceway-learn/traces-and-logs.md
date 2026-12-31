@@ -4,33 +4,35 @@
 
 Traceway is OpenTelemetry native. A **trace** is one logical operation (a request, a queued job, an LLM call) as it moves through the system. It is a tree of **spans** that share one **trace id** (32 hex characters). Each span has a span id, a parent span id (empty for a root), a name, a kind (`SERVER`, `CLIENT`, `INTERNAL`, `PRODUCER`, `CONSUMER`), a start time, a duration, a status, attributes and events.
 
-At ingest, some spans are also copied into the tables the list pages read. The copy keeps the span's ids:
+Traceway keeps each accepted span and classifies it when it arrives. The list pages use separate records with the same IDs.
 
 | Span | Becomes |
 |---|---|
-| An HTTP `SERVER` span (or a root `INTERNAL` span with HTTP attributes) that is an entry point: no HTTP server span above it in the same export batch, so nested HTTP spans exported separately can each become an endpoint | An **endpoint** request (`endpoints-and-tasks.md`) |
-| A `CONSUMER` span, or a root span with `console.command` | A **task** run |
-| A span with `gen_ai.*` attributes, unless it already became an endpoint or task | An **AI trace** (`sessions-and-ai.md`) |
+| An HTTP `SERVER` entry span or a root `INTERNAL` span with HTTP attributes | An **endpoint** request (`endpoints-and-tasks.md`) |
+| A `CONSUMER` span, or a root `INTERNAL` span with `console.command` | A **task** run |
+| An OpenInference `LLM` span, or a span with `gen_ai.*` attributes and no OpenInference kind | An **AI trace** (`sessions-and-ai.md`) if it didn't already match an endpoint or task |
 | An `exception` event (or `exception.*` attributes) on any span | An **issue** occurrence (`issues.md`) |
 | Everything else | A span in the waterfall |
 
-So an endpoint's waterfall is just the spans of its trace below its own span, and everything connected to it is whatever shares its trace id. An exception belongs to the nearest endpoint, task or AI trace above the span it happened on.
+Traceway checks for exceptions separately. An `INTERNAL` span with exception attributes stays out of Endpoints, Tasks and AI Traces. A nested HTTP server span can appear as an extra endpoint if its local server ancestor was exported separately.
+
+An endpoint's waterfall shows the work under its span. The whole trace follows the same trace ID across the organization. A span exception belongs to its nearest enclosing endpoint, task or AI call when available.
 
 Two rules worth knowing when something seems missing:
 
 - **Span reads are bound to 24 hours** either side of the entity being viewed. A span recorded further away is not shown on that page.
 - **Orphans**: a span whose parent never arrived is shown under the trace's root entity, marked "Parent span is unavailable". It nests normally once the parent arrives.
 
-## Spans page (`/spans`)
+## Traces page (`/spans`)
 
-A search over every span of the project. Browser, Flutter, Android, iOS and React Native projects show their request and interaction spans here.
+The span explorer: a search over every span of the project. Browser, Flutter, Android, iOS and React Native projects show their request and interaction spans here.
 
-- **Filters**: span name (contains, case insensitive), service, kind, status (unset, ok, error), minimum and maximum duration, trace id, and up to 10 attribute filters with the operators of the logs page: equals, not equals, contains, not contains, **key exists** and **key does not exist**. Each is a pill whose operator switches in place; the negated ones keep spans without the attribute.
+- **Filters**: span name (contains, case insensitive), service, kind, status (unset, ok, error), minimum and maximum duration, trace id, and up to 10 attribute filters, in the same filter bar as the logs page, with **is**, **is not**, **contains**, **doesn't contain**, **exists** and **doesn't exist**. The negated ones keep spans without the attribute.
 - **Sort**: start time or duration, either direction.
 - **Time range**: defaults to the last 60 minutes, and can be up to 31 days. A search that takes too long answers with a warning to narrow the range or add filters.
 - The service filter lists the busiest 100 services in the range.
 - **Chart**: above the results, open by default, the duration of every matching span. **Over time** draws P50, P95 and P99 per time slice (average, minimum, maximum, sum and count on request; drag to zoom). **Distribution** counts durations in bins and marks P50, P95 and P99; when the durations span a wide range (the slowest at least 20 times the fastest) the bins cover equal ratios, so the axis is logarithmic and fast and slow paths show as separate humps. The picker in the chart's corner charts a numeric attribute instead (`db.response.returned_rows`), and **Close** hides the chart. Each span is counted once even when a retried export stored it twice, so the chart's count equals the table's. Dashboard only.
-- **Saved filters** work as on the logs page and keep the spans page's own search, filters and chart.
+- **Saved filters** work as on the logs page and keep this page's own search, filters and chart.
 - From a trace: in any waterfall, the filter icon on a span attribute opens the span explorer filtered on it, and **Chart values** on a numeric attribute opens its chart for the same operation (service and span name).
 
 ### Spans stored more than once
@@ -68,26 +70,28 @@ OpenTelemetry log records with a timestamp, severity, service (`service.name`), 
 - **Scope** attributes describe the logger or instrumentation library.
 - **Log** attributes belong to one record (`user.id`, `order.id`).
 
-Severity is a number, grouped into levels: TRACE 1 to 4, DEBUG 5 to 8, INFO 9 to 12, WARN 13 to 16, ERROR 17 to 20, FATAL 21 and up. The severity dropdown is a threshold: `WARN+` keeps warnings and worse.
+The **Level** filter uses the severity number. TRACE starts at 1, DEBUG at 5, INFO at 9, WARN at 13, ERROR at 17 and FATAL at 21. **Level is at least WARN** excludes text-only warnings because their number is 0, even when the badge says WARN.
 
 Filters, which all combine:
 
-- **Search**, by **Message** (the body), **Service** or **Trace ID**. On ClickHouse a single-word body search is a fast whole-word match that is case sensitive (`timeout` does not find `Timeout` or `timeouts`). Anything longer, and every search on SQLite and DuckDB, is a case-insensitive substring match.
-- **Severity**: All levels, or a threshold from TRACE+ to FATAL.
-- **Attribute filters** (**Add filter**): any `resource.*`, `scope.*` or log attribute key, with equals, not equals, contains or not contains, or **key exists** / **key does not exist**, which match on the key alone. Not equals is how teams mute a noisy logger. Each filter is a pill, red for exclusions; clicking a pill's operator switches it in place. In an expanded log row, the filter icon on an attribute offers the same operators for that value and key, and the body, trace id, span id and scope tiles filter on an exact match in one click. A log attribute whose own key starts with `resource.` or `scope.` is shown as `log.<key>`.
-- **Time range**: presets or custom, 24 hours by default. Results are newest first by default (timestamp, level and service are sortable), and **Load 50 more** fetches more.
+- **Message** searches the body. On ClickHouse, a single ASCII alphanumeric word is case-sensitive and matches a whole token (`timeout` misses `Timeout` and `timeouts`). Other queries and all SQLite and DuckDB body searches use case-insensitive substring matching. For ranges over 24 hours add a level, attribute filter or exact match such as `service=payments`.
+- **The filter bar** accepts `service is payments` or `service!=payments`. Enter accepts the highlighted suggestion. Use **Exactly** to keep the literal value if the suggestions differ.
+- **Level**: a threshold from TRACE to FATAL.
+- **Service**, **Scope**, **Trace ID**, **Span ID** and **Exact message**, with **is** and **is not**. Service and Scope also take **contains** and **doesn't contain**.
+- **Attribute filters**: any `resource.*`, `scope.*` or log attribute key (typed as `log.<key>`), with the same four comparisons, or **exists** / **doesn't exist**, which match on the key alone. **is not** is how teams mute a noisy logger. In an expanded log row, the filter icon on an attribute offers the same operators for that value and key, and the body, trace id, span id and scope tiles filter on an exact match in one click. A log attribute whose own key starts with `resource.` or `scope.` is shown as `log.<key>`.
+- **Time range** defaults to 24 hours. Results start newest first. Sort by timestamp, level or service. Scroll to the bottom or choose **Load 50 more** for the next records.
 
 Filters are kept in the URL, so a filtered view can be shared.
 
 **Charting attribute values**: on an attribute whose value is a number, the tile menu offers **Chart values**. The chart covers the logs the current filters select. **Over time** draws, per time slice, the average, P50, P95, P99, minimum, maximum, sum and count (average and maximum by default; hover for one slice, drag to zoom). **Distribution** counts the values in round bins and marks P50, P95 and P99. Only JSON-style numbers (`12`, `-3.5`, `1e3`) are charted; the chart says how many values were not numbers. Dashboard only.
 
-**Saved filters** (button at the right of the filter pills) store the search, severity, service and attribute filters and an open chart under a name, optionally with the time range. They belong to the project and every member sees them; read-only members can apply but not change them. Names are unique per project, ignoring case, at most 100 per project. Dashboard only.
+**Saved filters** (next to the search bar) store the search, its filters and an open chart under a name, optionally with the time range. A **Personal** filter (the default) is visible only to the person who saved it, read-only members included. A **Shared** one is visible to everyone in the project, and changing it needs write access. Names are unique within each list, ignoring case, at most 100 per list and page. Dashboard only.
 
 **Live** turns the page into a live tail. It polls every 5 seconds, prepends new records and keeps up to 2000 rows. It works with preset ranges only, honours every filter, holds the scroll position while reading, and changing the sort stops it.
 
 Structured message templates (Serilog, `Microsoft.Extensions.Logging` and others) are rendered inline: `{Provider}` in the body is replaced by the matching attribute and highlighted. A placeholder with no attribute stays as written.
 
-**Logs and traces**: a log written inside an active span carries that span's trace and span ids. Every endpoint request, task run and AI trace page has a **Logs** panel with that trace's logs from the same project, and the trace page lists them from the whole organization.
+**Logs and traces**. Log records with a trace ID appear on the **Logs** card for a request, task run or AI call in the same project. Open the whole trace to include other projects in the organization. Both views look one hour either side of the trace timestamp.
 
 Retention: 90 days on ClickHouse. Self-hosted SQLite and DuckDB keep 30 days by default, and an operator can also cap the row count.
 

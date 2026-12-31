@@ -430,7 +430,7 @@ To connect a coding agent, the MCP server is the easier path: one address, no in
 
 ## Scripts and CI
 
-A job without a browser logs in with a personal access token. Create one in **Account > Personal Access Tokens** (read only is the default, and those tokens start with `twp_`), then give it to the CLI on stdin so it never appears on the command line:
+For a job without a browser, open the menu under your name at the bottom of the sidebar and choose **Personal Access Tokens > New Token**. The default **Read only** tokens start with `twp_`. Pass the token on standard input to keep it out of the command line.
 
 ```bash
 printf '%s' "$TRACEWAY_TOKEN" | \

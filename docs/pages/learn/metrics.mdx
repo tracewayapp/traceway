@@ -5,24 +5,24 @@ description: "Explore application and runtime metrics in Traceway, filter series
 
 # Metrics
 
-Metrics are time-series measurements that track your application's health and behavior over time. Your instrumentation determines which runtime metrics arrive. The host agent collects system metrics, and your application can record custom metrics.
+A metric tracks a measurement over time. For example, a queue's depth tells you how much work is waiting, while the rate of completed jobs tells you how quickly workers are clearing it.
 
 ## Metric Structure
 
-Each metric point contains:
+A point in a time series has four parts.
 
 | Field     | Description                                       |
 | --------- | ------------------------------------------------- |
-| Name      | Dot-separated identifier (e.g. `cpu.used_pcnt`)   |
+| Name | Identifier such as `system.cpu.utilization` |
 | Value     | Numeric measurement (`float64`)                   |
 | Tags      | Key-value metadata (e.g. `server_name: "web-1"`)  |
 | Timestamp | When the measurement was taken                     |
 
 ## Automatic vs Custom Metrics
 
-**Automatic metrics** are collected without any code changes. With OpenTelemetry the set depends on your SDK and instrumentation libraries: the Go OTel runtime instrumentation provides goroutine and memory metrics, the Node.js OTel runtime instrumentation provides event loop and heap metrics. For host-level CPU, memory, disk and network, run the [Traceway OTel Agent](/client/otel/host-agent).
+**Automatic metrics** come from the instrumentation you enable. For example, Go runtime instrumentation reports goroutines and memory, Node.js can report event loop delay, and the [OTel Agent](/client/otel/host-agent) collects CPU, memory, disk and network usage.
 
-**Custom metrics** are recorded in your application code with an OTel meter (`createCounter`, `createHistogram`, `createObservableGauge`). Use these for business metrics (orders per minute), resource metrics (queue depth), or performance metrics (external API latency).
+**Custom metrics** come from your code. Use an OpenTelemetry meter to count completed orders, report queue depth or record the distribution of payment processing times.
 
 See [OTel Metrics](/client/otel/metrics) for the mapping and per-language examples, and the [Node.js metrics guide](/client/otel/nodejs/metrics) for a full worked setup.
 
@@ -45,7 +45,7 @@ Tags come from the data-point attributes you pass when recording a value, plus t
 
 Server metrics also drive the server list of the [Organization Overview](/learn/organization-overview), which reads `system.cpu.utilization`, `system.memory.utilization`, `system.filesystem.utilization` and `system.network.io` per `server_name`.
 
-Metrics are visualized on [Dashboards](/learn/dashboards): organization-owned, JSON-defined pages of chart widgets that you can apply to any of your projects, install from the built-in template marketplace (host metrics, Go runtime, Traceway self-monitoring), or import from Grafana. A widget can chart a PromQL query instead of a single metric.
+In a project, open **Metrics** to view [dashboards](/learn/dashboards). Start with a template or create a chart using a metric your application reports. You can reuse the same dashboard across projects in the organization.
 
 <img src="/dashboards/dashboards-page.png" alt="The Go Application dashboard of the Shoply API project with charts of the Go runtime" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={3120} height={1950} decoding="async" loading="lazy" />
 
@@ -53,7 +53,7 @@ Metrics are visualized on [Dashboards](/learn/dashboards): organization-owned, J
 
 The dashboard supports preset time ranges (5m, 30m, 60m, 3h, 6h, 12h, 24h, 3d, 7d, 1M, 3M) and custom date/time ranges.
 
-The backend automatically selects the optimal storage resolution based on the selected range:
+For point metrics stored in ClickHouse, the time range determines which data the chart reads.
 
 | Range         | Resolution      |
 | ------------- | --------------- |
@@ -62,7 +62,7 @@ The backend automatically selects the optimal storage resolution based on the se
 | Over 3 days to 30 days | 1-hour aggregates  |
 | Over 30 days   | 1-day aggregates   |
 
-This keeps queries fast regardless of the time window.
+For counter rates, ClickHouse uses hourly data even beyond 30 days. SQLite and DuckDB read raw points. [Histograms and client metrics](/learn/client-metrics#how-the-numbers-travel) have their own aggregation schedule.
 
 ## Creating Your First Dashboard
 

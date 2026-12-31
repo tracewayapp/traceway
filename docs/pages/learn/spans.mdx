@@ -5,7 +5,7 @@ description: "Search OpenTelemetry spans by service, duration, status and attrib
 
 # Spans
 
-Spans are the underlying primitive Traceway stores. Everything else (Endpoints, Tasks, AI Traces, Issues) is a [materialized view](/learn/traces#spans-are-the-primitive) derived from the spans you ingest. The shape is OpenTelemetry-native, so your existing OTel instrumentation works without translation.
+A **span** measures one operation, such as a database query or a call to a payment provider. Spans that share a trace ID form a [trace](/learn/traces). Use the waterfall to see which operations ran in sequence and which overlapped.
 
 ## What a span captures
 
@@ -22,17 +22,13 @@ Spans are the underlying primitive Traceway stores. Everything else (Endpoints, 
 
 ## A trace is a trace, a span is a span
 
-Traceway stores accepted spans after sampling, permission and healthcheck filtering, with the trace id, span id and parent span id it arrived with. Nothing is renamed or re-rooted at ingestion.
+Traceway keeps the original trace ID, span ID and parent span ID. A request, task run or AI call uses those IDs to find its place in the trace.
 
-An endpoint, a task and an AI trace are each a copy of one span, the one that started the request, the job or the LLM call. The copy carries the same three ids as its span. That is all the pages need:
+- Open an endpoint request to see the work that ran under its server span.
+- Open the whole trace to include upstream callers and other services in the organization.
+- Open an exception to find the span that reported it and the nearest enclosing request, job or model call, when available.
 
-- The waterfall of an endpoint is the spans of its trace that sit below its span.
-- Everything connected to it is whatever else shares its trace id, in any project you can open.
-- An exception records the trace and the span it happened on. The endpoint or task it belongs to is the nearest one above that span.
-
-Canonical span storage preserves IDs across export batches. Entity classification can depend on visible ancestry: a nested HTTP server span is suppressed only when a local HTTP server ancestor is present in its resource block. Missing parents are treated as unknown, so separately exported nested server spans can produce extra endpoint projections. A child can join its parent once both are stored and included in the query window and graph limits.
-
-Span reads look 24 hours either side of the endpoint, task or AI trace you opened. A span recorded further away than that is not shown on its page.
+An exporter can send children and parents in different batches. Once both arrive, the waterfall can reconnect them. Each lookup covers 24 hours on either side of the starting timestamp. Spans outside that window won't appear. See [how Traceway identifies incoming requests](/learn/traces#what-gets-promoted) for the effect of separate batches on endpoint counts.
 
 ## Spans stored more than once
 
@@ -54,7 +50,9 @@ When every span is stored twice, a search uses about ten times as much memory an
 
 ## Span explorer
 
-The **Traces** page, under **Explore** in the sidebar, searches every span of the project in a time range, the last hour by default and up to 31 days: by name, service, kind, status, minimum and maximum duration, trace ID and span attributes. Click a result to open its whole trace with that span selected.
+Open **Explore > Traces** to search the current project's spans. The range defaults to the last hour and can cover up to 31 days. Filter by name, service, kind, status, duration, trace ID or attributes. Select a result to open the whole trace with that span highlighted.
+
+When sharing a trace link, keep the `at` parameter in the URL. It tells Traceway which time window to search. The optional `span` parameter selects a span.
 
 <img src="/spans/spans-explorer.png" alt="The span explorer with the Duration chart showing P50, P95 and P99 lines over time, above the list of matching spans with their service, name, kind, status, duration and trace" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px', borderRadius: '8px', border: '1px solid #e5e7eb' }} width={2880} height={1800} decoding="async" loading="lazy" />
 

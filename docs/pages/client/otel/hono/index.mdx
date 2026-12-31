@@ -106,15 +106,13 @@ process.on("SIGINT", shutdown);
 
 Replace `your-project-token` with your project's token, from the Connection page of your Traceway dashboard. On a self-hosted server, replace `cloud.tracewayapp.com` with its address.
 
-Three details on that file are easy to get wrong:
+- Set `serviceName` so you can filter by app. Without it, multiple Node services can appear under `unknown_service:node`.
+- Pass an array to `metricReaders`. The older `metricReader` option prints a deprecation warning.
+- Keep the `shutdown` handler to flush pending telemetry, including requests you made just before stopping the app.
 
-- `serviceName` is not optional in practice. Leave it out and every endpoint, span, log, and metric lands under `unknown_service:node`, which makes the service filter useless as soon as a second app reports to the same project.
-- The option is `metricReaders` (an array). The older `metricReader` still works but prints a deprecation warning.
-- The `shutdown` handler matters more than it looks. Telemetry is batched before it is sent, so stopping the app without it throws away the last few seconds of data. That is usually the very request you just made to test the setup.
-
-> **Why disable `instrumentation-http`?** `@opentelemetry/instrumentation-http` patches Node's `http` module, so it never sees Hono's router. Its spans carry no `http.route`, which means `/api/users/1` and `/api/users/2` arrive as two separate endpoints in Traceway instead of one `GET /api/users/:id` row, and a thrown error is not recorded as an exception. It also wins: once `instrumentation-http` is actually patching, it owns the root span and demotes the `@hono/otel` span to a child, so grouping breaks even though `@hono/otel` is installed. In the ESM setup on this page that line is a safety belt, not a fix. `instrumentation-http` cannot reach `node:http` through an ESM import until you register the loader hook, so it is inert here either way. It becomes load-bearing the moment you register the hook (see [Tracing Outgoing HTTP Clients](#tracing-outgoing-http-clients)) or run the app as CommonJS. Let [`@hono/otel`](https://www.npmjs.com/package/@hono/otel) own the incoming request span.
+> **Why disable HTTP instrumentation?** [`@hono/otel`](https://www.npmjs.com/package/@hono/otel) can see the matched route and record exceptions. That’s how `/api/users/1` and `/api/users/2` appear together under `GET /api/users/:id`. If Node’s HTTP instrumentation starts the incoming request span first, it can miss the route and split those requests across endpoints. This matters with CommonJS or an ESM loader hook.
 >
-> The cost of turning it off is outgoing calls. Requests made through the `http` and `https` modules stop being traced, and that covers axios, got, node-fetch v2, and a lot of vendor SDKs. Calls through the global `fetch()` are still traced, by `@opentelemetry/instrumentation-undici`. See [Tracing Outgoing HTTP Clients](#tracing-outgoing-http-clients) for a config that keeps both.
+> Global `fetch()` calls still use `@opentelemetry/instrumentation-undici`. To trace outbound requests from `http`, `https` or clients such as Axios as well, see [Tracing Outgoing HTTP Clients](#tracing-outgoing-http-clients).
 
 ## Application Code
 

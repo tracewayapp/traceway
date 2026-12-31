@@ -157,7 +157,7 @@ Set `IncludeFormattedMessage = true`. Without it the log body is the message tem
 
 ## Background Tasks
 
-A job appears under **Tasks** when its span has kind `Consumer`. A root span with the default kind is dropped.
+Set the span kind to `Consumer` to list a background job under **Tasks**. With the default kind, you can still find the span under **Traces**.
 
 ```csharp
 using (Telemetry.Source.StartActivity("cleanup-expired-sessions", ActivityKind.Consumer))

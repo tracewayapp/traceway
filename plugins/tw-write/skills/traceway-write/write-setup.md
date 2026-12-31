@@ -20,7 +20,7 @@ Ask the user to run the browser login themselves (in Claude Code: `! traceway-wr
 traceway-write login --url https://<instance>
 ```
 
-Headless alternative: the user creates a **Read and write** personal access token (Account > Personal Access Tokens, prefix `tww_`, expires within 90 days) and stores it without echoing it:
+For a headless login, open the menu under your name in the sidebar and select **Personal Access Tokens > New Token**. Choose **Read and write** (`tww_`, expires within 90 days). Pass the token on standard input.
 
 ```bash
 printf '%s' "$TRACEWAY_WRITE_TOKEN" | traceway-write login --url https://<instance> --token-stdin
@@ -30,7 +30,7 @@ A read token (`twp_`) stored in `traceway-write` still cannot write: the server 
 
 ### 3. Organization opt-in
 
-An organization owner or admin must turn on **Settings > Agent Access > Allow agent writes**. Until then writes answer 403 "Agent write access is turned off for this organization". Do not try to work around it: tell the user who can turn it on.
+An organization owner or admin must turn on **Organization Settings > Agent Access > Allow agent writes**. Until then writes answer 403 "Agent write access is turned off for this organization". Do not try to work around it: tell the user who can turn it on.
 
 ### 4. Select a project
 
@@ -47,11 +47,13 @@ traceway-write projects use <project-id>
 
 ## Operating with write access
 
-Write access lets an agent take the routine actions an on-call engineer takes during and after an incident. It is opt-in at three levels, and every level has to agree before a write goes through:
+Before an agent can make a change, three checks have to pass.
 
 1. **The credential.** Only write credentials can write: a `tww_` personal access token, a `traceway-write login`, or an MCP client connected to the `/mcp/write` server. A `twp_` token, a `traceway login` and the `/mcp` server are read only, whatever the person's role.
-2. **The organization.** An admin has to turn on Settings > Agent Access. Until then every agent write is refused with a 403 that says so.
-3. **The person.** The write runs with the role of the person who created the credential, under the same rules as the dashboard. A `readonly` member's write token cannot archive issues, change alerts, run monitors, edit post-mortems or change OpAMP rules: the write is refused with a 403 that starts "Your role in this project is read-only". `projects list` (`list_projects`) shows the person's role in each project. Acknowledging and resolving pages needs no write role, so any member's write token can do that.
+2. **The organization.** An owner or admin enables **Allow agent writes** in **Organization Settings > Agent Access**. If it is off, the server returns 403.
+3. **The person.** Check the account's effective project role with `projects list` (`list_projects`). Archiving issues, changing alerts, running monitors, editing post-mortems and changing collection rules require project write access. A read-only member gets a 403 starting with “Your role in this project is read-only” for these actions.
 
-Every write a write credential makes in the organization, accepted or refused because Agent Access is off, is recorded in the organization's agent activity log with the person, the credential, the project and the result.
+Any member can acknowledge and resolve pages, create overrides and manage their own contact methods, notification chains and read tokens. Managing status pages, teams, schedules and escalation policies requires an organization owner or admin.
+
+The organization's **Agent activity** log records accepted writes and writes refused because the organization disabled agent access. Each entry identifies the account, credential, project and result.
 

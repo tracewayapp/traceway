@@ -4,15 +4,26 @@ description: "Read browser and mobile performance distributions in Traceway, inc
 
 # Client Metrics
 
-Client metrics are the performance numbers of browsers and mobile apps: web vitals, route changes, main-thread blocking, app start, screen display times, requests. Nobody charts one phone. The question is always about a population, such as "p75 LCP of release 4.2 on Android", so Traceway stores them as **distributions**: one mergeable histogram per metric, set of dimensions and minute. Storage grows with the number of dimension combinations, not with the number of users.
+Use client metrics to compare performance across users. For example, filter [Largest Contentful Paint](/learn/rum) by release and OS to see whether a new build slowed down Android visitors.
 
-Browser metrics are the measurement layer of [Real User Monitoring (RUM)](/learn/rum). **Web Performance** is assigned in the same transaction that creates a React, Vue, Svelte or jQuery project, before the first telemetry arrives. An upgrade migration adds missing defaults to existing browser projects without changing custom dashboards. Removing a default after that migration remains your choice. A Flutter project is created with **Flutter Performance**, and an Android or iOS project with **Mobile Performance**; both chart the `app.*` metrics of the 2.x SDKs ([Flutter](/client/flutter#app-performance-metrics), [Android](/client/android#app-performance-metrics), [iOS](/client/ios#app-performance-metrics)). A React Native project is created with **React Native Performance**, which charts the sessions, users, crashes and requests its SDK reports ([React Native](/client/react-native#app-performance-metrics)).
+Traceway combines observations into a histogram for each metric, set of dimensions and minute. A chart merges those histograms before calculating a percentile. The number of stored series depends on the combinations of dimensions you send.
+
+Open **Metrics** in your project to find the default dashboard.
+
+| Project | Dashboard | Examples |
+|---|---|---|
+| React, Vue, Svelte or jQuery | **Web Performance** | Web Vitals, routes and request times |
+| [Flutter](/client/flutter#app-performance-metrics) | **Flutter Performance** | App start, screen display and frame times |
+| [Android](/client/android#app-performance-metrics) or [iOS](/client/ios#app-performance-metrics) | **Mobile Performance** | App start, hangs and crashes |
+| [React Native](/client/react-native#app-performance-metrics) | **React Native Performance** | Sessions, users, crashes and requests |
 
 ## How the numbers travel
 
-1. **On the device.** The browser SDK (2.0 and later) keeps a histogram per metric and dimension set in memory. An observation increments a bucket. It uploads one small payload when the page is hidden, at session end, and every five minutes for long sessions. A payload that fails, or whose page went away before the answer came, is kept in the browser's storage (at most three, for a day) and sent once more on the next page load. Every payload has an id so the receiving instance can recognize retries within its duplicate-filter window; see the multi-instance limitation below. The Flutter, Android and iOS SDKs do the same, with the app going to the background in place of the page being hidden; they keep a failed payload in their state on disk (at most three, for a day) and send it once more at the next start.
-2. **At ingest.** The payload is merged into cells in memory and the request is answered. No storage write happens per request. Every 10 seconds the cells are written as one batch per table.
-3. **In storage.** Rows of the same cell merge. On ClickHouse, minutes roll up to hours and days (kept 7 days, 90 days and 2 years). On SQLite and DuckDB, minute rows older than six hours are folded into hour rows and follow the telemetry retention.
+1. **On the device.** The SDK counts observations in memory. The browser uploads aggregates when the page is hidden, when the session ends and every five minutes during long sessions. Mobile apps also flush when they enter the background.
+2. **At ingest.** Traceway merges incoming measurements in memory. Every 10 seconds it writes one batch per table.
+3. **In storage.** ClickHouse keeps minute, hourly and daily aggregates for 7 days, 90 days and 2 years respectively. SQLite and DuckDB combine minutes older than six hours into hourly rows and apply the configured telemetry retention.
+
+If a browser upload fails or the page closes before a response arrives, the SDK saves up to three payloads for a day and retries them once on the next page load. Flutter, Android and iOS can save failed payloads on disk and retry on the next start. Each receiving instance uses payload IDs to identify retries within its duplicate-filter window.
 
 The wire format is standard OTLP/HTTP metrics to `/api/otel/v1/metrics`: delta `ExponentialHistogram` for distributions, delta monotonic `Sum` for counters. Anything else from a client project (gauges, cumulative series, unknown names) is dropped and counted.
 
@@ -108,10 +119,13 @@ Backend projects get the same storage for OTLP histograms: `http.server.request.
 
 **Metric Threshold** rules read distributions with the same aggregations, where `good_ratio` is a percentage. They evaluate data older than two minutes, since clients upload late, and skip a percentile or good-ratio series with fewer than 10 effective observations in the window (`Minimum Observations`). Choose a larger minimum for paging or tail percentiles. Volume aggregations such as count and sum do not use that sample gate.
 
-**Release Regression** compares the newest release with the busiest earlier one, once the new one has enough observations, and fires once per release. Two things keep it from crying wolf:
+**Release Regression** compares the newest release with the busiest earlier release that has enough observations. Traceway looks at first appearances over the past week to identify the newest release. Both releases need enough recent observations for the comparison.
 
-- **Device mix.** A rollout often reaches one platform first. By default the earlier release is weighted to the new release's mix of form factors and operating systems before the two are compared. With **Compare Within** set to a dimension (form factor, OS, browser, device class, country, network type), each value is compared with the same value of the earlier release and notifies on its own, which is how "4.2 regressed on phones" is found.
-- **Chance.** A percentile must be worse by more than the allowed percentage and by more than the sample sizes explain: the 95% intervals of the two releases must not overlap. Minimum-count gates and quantile intervals use effective sample size, `(sum of weights)² / sum of squared weights`. One observed value weighted to 1,000 events still contributes an effective sample size of one. Device-mix reweighting preserves this information. Intervals remain approximate, and measurements from the same session can be correlated. Historical rows without stored weights use a conservative fallback until fresh data accumulates.
+- **Device mix.** A rollout may reach phones first. Traceway weights the older release to match the new release's mix of form factors and operating systems when the matching groups cover at least half the new traffic. Otherwise it compares the unadjusted results.
+- **Compare Within.** Choose a dimension such as OS or form factor to compare each segment separately. For example, a regression on phones can alert even if the desktop experience improves. The rule alerts once per release, or once for each affected segment of that release.
+- **Sample size.** A percentile must exceed the allowed regression and the releases' approximate 95% intervals must be separate. One observation weighted to represent 1,000 events still counts as a single observation for this check.
+
+The effective sample size is `(sum of weights)² / sum of squared weights`. The calculation accounts for device weighting. Measurements from the same session can be correlated, and older rows without stored weights use a conservative estimate.
 
 A metric [SLO](/learn/slos) with **Every observation** counts good events straight from the buckets. An SLO covers one segment, the one its tag filters select. **One SLO per** in the form creates one for each value of a dimension (up to 20), so every OS or form factor has its own error budget.
 

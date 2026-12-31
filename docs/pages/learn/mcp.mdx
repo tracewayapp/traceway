@@ -164,7 +164,7 @@ What is specific to MCP:
 
 ## Tokens for CI and containers
 
-A CI job, a container or a client without OAuth logs in with a personal access token instead of a browser. In **Account > Personal Access Tokens**, click **New Token** and leave **Access** on **Read only**:
+For CI, a container or a client without OAuth, use a personal access token. Click your name at the bottom of the sidebar, choose **Personal Access Tokens > New Token** and leave **Access** on **Read only**.
 
 <img src="/mcp/read-token-dialog.png" alt="The New Token dialog on the Personal Access Tokens page with the name ci-triage-agent, Access set to Read only and Expiration set to 30 days" style={{ maxWidth: '360px', width: '100%', height: 'auto', marginTop: '16px' }} width={896} height={800} decoding="async" loading="lazy" />
 
@@ -219,7 +219,11 @@ You do not need this to use the server. It is here for people who build MCP clie
 
 A request to `/mcp` without a login gets a `401` with a `WWW-Authenticate` challenge that points at `/.well-known/oauth-protected-resource/mcp`. A client that follows the MCP specification reads that document, finds the authorization server, and registers itself there (RFC 7591 dynamic client registration). It then sends you to the consent page of [the approval step](/learn/ai-agents#step-2-approve-the-connection) and exchanges the result for tokens, using the authorization code flow with PKCE. Nothing is configured on the instance for a new client.
 
-The consent page names the account that approves and the organizations the login will reach, because a token is not limited to one organization. When the registered redirect is a loopback address (`http://localhost`, `127.0.0.1` or `[::1]`), the page does not follow it after **Approve**: it shows the redirect URL with the authorization code as text to paste into the client's terminal, and offers the redirect only as a link for an agent on the same computer. A loopback listener is only reachable from the agent's own computer, and the code is safe to copy because it is single use, expires after 5 minutes and is bound to the client's PKCE verifier. Any other redirect (an `https` address or an app's custom scheme) is followed right away.
+The consent page shows your account and every organization the login can reach. Check both before you select **Approve**.
+
+For a loopback redirect (`http://localhost`, `127.0.0.1` or `[::1]`), the client listens on the computer where it started. If you approved on another device, paste the displayed redirect URL into that client's terminal when prompted. On the same computer, you can follow the link directly.
+
+The authorization code is single-use, expires after five minutes and requires the client's PKCE verifier. The browser follows other redirects, such as HTTPS URLs and app-specific schemes, automatically.
 
 The client ends up with a short-lived access token (15 minutes) and a refresh token that changes every time it is used. That is why the login lasts as long as the client keeps using it, up to 90 days without use.
 

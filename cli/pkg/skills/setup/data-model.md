@@ -1,6 +1,6 @@
 # How Traceway Interprets OpenTelemetry Data
 
-This is the framework-agnostic reference for connecting any OpenTelemetry project to Traceway. It explains what Traceway shows in the dashboard, how it classifies incoming OTel spans, and the quirks the instrumentation MUST respect for the data to display correctly. Read this before following any framework-specific guide.
+Use this reference to choose span kinds, name routes and verify where backend telemetry appears in Traceway.
 
 ## Sending Data
 
@@ -12,40 +12,36 @@ This is the framework-agnostic reference for connecting any OpenTelemetry projec
 | Profiles | `POST https://<instance>/api/otel/v1development/profiles` (OTLP profiles, the development signal) |
 | Auth | `Authorization: Bearer <project-token>` header on every request |
 | Encoding | OTLP/HTTP: both `application/x-protobuf` and `application/json` are accepted. OTLP/gRPC is NOT supported. |
-| Compression | `Content-Encoding: gzip` is supported (exporters default to no compression; enabling `compression: gzip` is fine). Max request body: 10 MB after decompression; larger bodies answer `413`. |
+| Compression | Optional `Content-Encoding: gzip`. The backend limit is 10 MiB both before and after decompression. Larger requests return `413`. |
 
 Anything whose `Content-Type` is not `application/x-protobuf` or `application/protobuf` is parsed as OTLP/JSON, so a missing `Content-Type` header still works for JSON exporters. When ingest is saturated the endpoints answer `503` with a `Retry-After` header. That is a back-pressure signal to retry, not a misconfiguration.
 
 ## What the Dashboard Shows
 
-Traceway turns OTel spans into five distinct concepts, each with its own dashboard page:
+Open **Traces** to search for any stored span or follow a request across services. A span can also contribute to other views.
 
-| Concept | Dashboard page | Built from |
-|---|---|---|
-| **Endpoint** | Endpoints (P50/P95/P99, error rates, Apdex) | Root spans that look like HTTP requests |
-| **Task** | Tasks (background jobs, cron, consumers) | `CONSUMER`-kind spans |
-| **Span** | Endpoint/Task detail -> Spans tab (waterfall) | Child spans (DB queries, outgoing calls, custom work) |
-| **Issue** | Issues (grouped errors with stack traces) | `exception` events on spans |
-| **AI Trace** | AI Traces (tokens, cost, model) | Spans with `gen_ai.*` attributes |
+| Page | What to look for |
+|---|---|
+| **Endpoints** | HTTP requests grouped by route, with latency percentiles, error rates and Apdex |
+| **Tasks** | Background jobs, consumers and commands grouped by span name |
+| **Issues** | Errors grouped by stack trace |
+| **AI Traces** | Model calls with token counts, costs and conversations |
 
 ## Span Classification Rules (exact)
 
-For every incoming span, Traceway applies these rules in order:
+Traceway keeps the original trace ID, span ID and parent span ID on each accepted span. Send backend telemetry to an OpenTelemetry project. Browser and mobile projects store spans and exceptions without creating endpoints, tasks or AI traces. The same restriction applies to spans with `traceway.collection.source=diagnostic` and resources with `traceway.sdk.name=@tracewayapp/frontend`.
 
-1. **Endpoint**: `SERVER` with HTTP attributes and no observed local HTTP SERVER ancestor before a remote/CLIENT/PRODUCER boundary; alternatively a root `INTERNAL` span with HTTP attributes. A missing parent cannot establish an HTTP ancestor. HTTP attributes are `http.request.method`, `http.method`, `http.route`, or `url.path`. See the carve-out below.
-2. **Task**: `SpanKind` is `CONSUMER`. This applies to ANY consumer span, root or not.
-3. **Task**: a root `INTERNAL` span with a `console.command` attribute (CLI command instrumentation, e.g. Laravel/Symfony console).
-4. **AI Trace**: the span has OpenInference kind `LLM`, or it has no OpenInference kind and an attribute starting with `gen_ai.`.
-5. **Span only**: anything else. The span is stored with the trace id, span id and parent span id it arrived with, and that is all. It shows in the waterfall of whichever Endpoint, Task or AI Trace sits above it in its trace, which Traceway works out when the page is opened, not at ingest. So the order spans arrive in does not matter.
-6. **No page of its own**: a root span that matches none of the rules above gets no Endpoint, Task or AI Trace row. The span itself is still stored, and you can find it in the span explorer. If it carries an exception signal (an `exception` event or `exception.*` attributes), the exception becomes an Issue that records the span's trace id and span id.
+For other spans, the first match wins.
 
-One carve-out is checked before all six rules: an `INTERNAL` span carrying `exception.*` **attributes** (`exception.type`, `exception.message` or `exception.stacktrace` set as span attributes, not as an `exception` event) is never promoted to anything. Not an Endpoint, not an AI Trace, not a `console.command` Task. The reason is browser SDKs (e.g. Honeycomb's), which stamp page context like `url.path` onto their zero-duration error spans, and those must become Issues, not endpoints. The consequence beyond browsers: do not set `exception.*` attributes on an `INTERNAL` span you also want promoted, or you lose the entity row and keep only the Issue. An agent that stamps `exception.type` onto its own `INTERNAL` `gen_ai.*` span loses the AI Trace row this way and gets only an Issue. Record the error as an `exception` event instead (`span.recordException(error)`), which does not suppress promotion.
+1. An **`INTERNAL` span with exception attributes** creates an Issue and stays a plain span. This applies when `exception.type`, `exception.message` or `exception.stacktrace` has a nonempty string value on the span.
+2. An **HTTP entry point** creates an Endpoint. It needs one of `http.request.method`, `http.method`, `http.route` or `url.path`. A root `INTERNAL` span qualifies, as does a `SERVER` span unless a local HTTP `SERVER` ancestor already represents the same request.
+3. A **`CONSUMER` span** creates a Task, even when it has a parent. A root `INTERNAL` span with a nonempty `console.command` also creates a Task.
+4. A **model call** creates an AI Trace. Set `openinference.span.kind` to `LLM` or, if that kind is absent or empty, include a `gen_ai.*` attribute.
+5. **Other spans** appear in **Traces**. A child span also appears in its parent's waterfall. A plain `INTERNAL` root span named `my-job` is searchable by name but has no task statistics.
 
-A note on export batches: ingest looks at one span at a time. The one check that looks further is the nested server span rule (a `SERVER` span under another local `SERVER` span is one request, not two), and it only sees the spans of the same `ResourceSpans` block. When a parent is absent its kind is unknown, even when flags say it is local, so the HTTP SERVER span is counted as an entry point. Separately exported nested servers can therefore create extra projections.
+Traceway checks HTTP ancestors inside the same `ResourceSpans` block. It stops at a remote or missing parent or a `CLIENT` or `PRODUCER` parent. Sending a request and its nested server span in separate batches can therefore count the request twice.
 
-The consequences of rule 6 are the most common integration bug: a custom root span created with `tracer.startActiveSpan("my-job")` and default `SpanKind.INTERNAL` produces nothing on the Endpoints or Tasks pages. It is only visible in the span explorer, and errors recorded on it reach Issues with no Endpoint or Task to link back to. Background work must use `SpanKind.CONSUMER` (see Tasks below).
-
-One project-level gate sits above all of these rules: a project whose framework is a client SDK type (the browser `react`, `svelte`, `vuejs`, `jquery`, and the mobile `react-native`, `flutter`, `android`, `ios`) never promotes OTel spans to Endpoints/Tasks/AI Traces. Its spans are still stored and show in the span explorer, its exceptions become Issues, and its resource keeps the device and user attributes on those Issues. The old server-side JS frameworks (`nextjs`, `nestjs`, `express`, `remix`) are NOT gated. Backend OTel exporters must point at an OpenTelemetry project's token.
+Record an exception with `span.recordException(error)` to keep a model call or command eligible for its own page. Each `exception` event creates an Issue occurrence without affecting the rules above. If there are no exception events, Traceway looks for the exception attributes from rule 1 on any span kind.
 
 ## Endpoints: Name and Route Parameters
 
@@ -110,7 +106,7 @@ const tracer = trace.getTracer("my-app");
 async function runScheduledJob() {
   await tracer.startActiveSpan(
     "cleanup-expired-sessions",          // becomes the Task name, must be stable
-    { kind: SpanKind.CONSUMER },         // without this the span is DROPPED
+    { kind: SpanKind.CONSUMER },
     async (span) => {
       try {
         await doWork();
@@ -131,7 +127,7 @@ Quirks:
 
 - **The span name IS the task name, and Traceway groups tasks by name.** Use a stable identifier like `cleanup-expired-sessions` or `process-email-queue`. Never put job IDs, timestamps, or user IDs in the span name. Each unique name becomes a separate task group.
 - **Every `CONSUMER` span becomes a Task, even non-root ones.** If a queue library's auto-instrumentation already emits `CONSUMER` spans (e.g. Kafka/RabbitMQ consumers, Symfony Messenger), do NOT wrap them in another `CONSUMER` span. You'd get duplicate Task entries.
-- A root span with `SpanKind.INTERNAL` (the default!) is **stored as a span without a Task projection**. This is the most common reason "my cron job doesn't show up". The kind must be `CONSUMER`. (An exception recorded on the dropped span still reaches Issues, but there is no task-specific aggregation; span name and duration remain available in the explorer.)
+- If a job appears only in **Traces**, check the span kind. The default `SpanKind.INTERNAL` needs `console.command` on a root command span to create a Task. Use `SpanKind.CONSUMER` for jobs.
 - **Tasks and endpoints are timestamped when they start in V2.** A job starting at 01:00 and finishing at 03:00 appears at 01:00. Widen the time range when a long-running job seems missing.
 - Per-job context (job ID, batch size) belongs in span **attributes**, where it shows on the task detail page without affecting grouping.
 
@@ -169,11 +165,12 @@ An `exception.type: exception.message` header is prepended unless the stack trac
 
 Quirks:
 
-- **An exception without an entry point has nothing to link to.** An exception recorded on a root span that matched no rule (see classification rule 6) still becomes an Issue, but there is no Endpoint or Task above it. The occurrence shows the trace id, and the span is in the span explorer, but the Related Endpoint section is empty. An exception on any span below an Endpoint or Task is linked to it, even when the two arrived in different exports.
+- **Follow the trace ID to find the failing span.** An exception on a plain root span has no related endpoint or task. Traceway can link a child span's exception to its enclosing request or job even if they arrive in separate exports.
 - **`exception.stacktrace` is stripped from every stored attribute map.** The readable attribute maps omit the blob; the Issue keeps the symbolicated stack trace, while the preserved OTLP payload also retains the original source stack trace. Don't re-add it under another key. For JS and Android telemetry the exception's attribute map additionally carries `telemetry.sdk.language`, copied down from the Resource.
-- **Grouping is automatic.** Before hashing (SHA-256, truncated to 16 hex chars), Traceway normalizes the stack trace: error messages are stripped (only the error type is kept, including on `Caused by:` lines), JS function-name lines collapse to `<fn>`, URL origins are removed so the same bundle served from different hosts or CDNs groups together, absolute paths reduce to `filename:line`, column numbers are dropped from frames on line 2 or later (the column survives only on line 1, where minified bundles put everything and it is the only thing telling frames apart), dependency version suffixes (`@v1.2.3`) are removed, and runtime values are replaced with placeholders: hex addresses -> `<hex>`, UUIDs -> `<uuid>`, standalone numbers of 5+ digits -> `<id>` (never a number preceded by `:`, so `handler.go:123456` line numbers stay significant), emails -> `<email>`, IPs -> `<ip>`, goroutine IDs -> `goroutine <n>`. JVM frames additionally lose their line numbers (`(Foo.java:123)` -> `(Foo.java)`, same for `.kt` and `.scala`) and `... N more` becomes `... more`. The same logical error therefore groups into one Issue even when runtime values differ, so don't try to pre-group errors client-side.
-- **JS projects get source-map symbolication, once the project has a source-map token.** Symbolication is triggered when the `telemetry.sdk.language` resource attribute is a JS value (`nodejs`, `webjs`, `javascript` or `typescript`, all set automatically by OTel SDKs), or when the instrumentation scope name is npm-scoped (`@scope/pkg`) or `next.js`. It is a silent no-op until the project has a source-map token: the trace is canonicalized and stored unresolved, with no error and no warning, and uploaded maps are never consulted. Only iOS projects get a token automatically, so for an OpenTelemetry project generate one with `POST /api/projects/source-map-token` first. Minified frames are resolved server-side **before** grouping, so uploading source maps improves grouping too.
-- **Source maps are matched by filename (and debug ID when embedded), not by version.** Upload via `POST /api/sourcemaps/upload` (multipart `files` field, `.map`/`.js`/`.cjs`/`.mjs`, max 50 MB per file) using a token from `POST /api/projects/source-map-token`. A frame referencing `app.min.js` resolves against the uploaded `app.min.js.map` by name. Keep bundle filenames unique per release (content hashes do this) or rely on debug IDs.
+- **Let Traceway group exceptions.** Send the original stack. Before hashing, Traceway normalizes runtime values such as addresses, UUIDs, emails and long numbers. It strips machine-specific paths and version suffixes. JavaScript frames keep a column on line 1 to distinguish positions in minified bundles. Java, Kotlin and Scala frames lose their line numbers.
+- **Upload source maps before deploying JavaScript.** Traceway resolves frames before grouping when `telemetry.sdk.language` is `nodejs`, `webjs`, `javascript` or `typescript`, or when the scope is `next.js` or an npm-scoped name such as `@scope/package`. Without an upload token, the project keeps unresolved frames.
+- **Check for an existing upload token first.** Traceway creates one for new browser, Flutter, Android and iOS projects. For a JavaScript backend, select **Connection > Manual > Node.js > Source Map Upload** in its OpenTelemetry project. For React Native, open **Source Map Upload** under **Manual**. Choose **Generate Upload Token** only if the project has none. Regenerating a token replaces the old one.
+- **Match the release's files.** Use debug IDs or unique bundle filenames such as `app.41de.js`. Traceway can resolve `app.min.js` with `app.min.js.map`. Upload `.map`, `.js`, `.cjs` and `.mjs` files to `POST /api/sourcemaps/upload` in the multipart `files` field, up to 50 MiB per file.
 
 ## Metrics
 
@@ -194,7 +191,7 @@ Quirks:
 
 - **Histogram buckets are retained.** Current servers compute p50/p75/p90/p95/p99 and good ratios from merged distributions. Point metrics cannot supply percentiles. Merge full-window buckets before calculating a headline percentile, never average per-bucket percentiles. Use `--whole-range` in the CLI or `whole_range: true` in MCP for a window percentile. See [rum.md](rum.md).
 - **Temporality matters.** Use delta for application metrics. Backend cumulative histograms are differenced using per-instance memory; behind a multi-instance load balancer, prefer delta or exporter affinity to avoid overlapping counts. Cumulative counter points need `rate`; delta counters need `sum` for totals. The legacy histogram `.avg`/`.count` series are not a substitute for distribution percentiles.
-- **Client projects have a separate path.** Browser SDK 2.x (stable 2.0.0 and later) sends bounded catalog/custom delta histograms and sums, with route/release/environment/device dimensions. Arbitrary gauges and cumulative series are dropped. Event-derived metrics from a `2.0.0-beta.N` prerelease cover only uploaded events, and SDK 1.x sends no performance metrics. The Flutter, Android and iOS 2.x SDKs aggregate `app.*` metrics (app start, screen display times, slow and frozen frames, hangs, crashes, sessions, users, peak memory, requests; Android and iOS also `app.anr` and `app.oom`) on the device the same way, and so does `@tracewayapp/react-native` 2.1.0 for its sessions, users, crashes and requests. See [rum.md](rum.md) for limits and verification.
+- **Client projects have a separate path.** Browser SDK 2.x (stable 2.0.0 and later) sends bounded catalog/custom delta histograms and sums, with route/release/environment/device dimensions. Arbitrary gauges and cumulative series are dropped. Event-derived metrics from a `2.0.0-beta.N` prerelease cover only uploaded events, and SDK 1.x sends no performance metrics. The Flutter, Android and iOS 2.x SDKs aggregate `app.*` metrics (app start, screen display times, slow and frozen frames, hangs, crashes, sessions, users, peak memory, requests; Android and iOS also `app.anr` and `app.oom`) on the device the same way, as does `@tracewayapp/react-native` 2.1.0 or later for sessions, users, fatal JavaScript errors and requests. See [rum.md](rum.md) for limits and verification.
 - **Tags come from data-point attributes plus a small resource allowlist.** Resource attributes are not copied onto metric points, with these exceptions. `service.name` becomes the `server_name` tag (and overwrites a data-point attribute of that name). The fixed allowlist retains host/platform metadata (`host.name`, `host.id`, `host.arch`, `os.type`, `os.description`, cloud provider/region/availability zone) and grouping identity for processes, containers, Kubernetes (`k8s.cluster.name`, pod, namespace, node, deployment, container), and PostgreSQL databases. Every other resource attribute (`deployment.environment`, for example) is dropped. A data-point attribute wins over the resource value when both use the same key. Any other per-series dimension must be a data-point attribute, and keep its cardinality low.
 - **Raw metric points expire after 7 days** (ClickHouse TTL). Queries over wider ranges read pre-aggregated rollups instead (1-minute rollups are kept 30 days, 1-hour rollups 1 year, 1-day rollups indefinitely), so older metrics lose granularity rather than disappearing.
 
@@ -255,7 +252,7 @@ After wiring up any project, confirm in the dashboard (or via `traceway` CLI):
 2. **Endpoints page**: status codes are non-zero.
 3. **Tasks page**: each scheduled job appears under one stable name after triggering it. (Dashboard only for the grouped list. The CLI has `traceway tasks show <taskId> --recorded-at <ts>` for a single run, but no task list command.)
 4. **Issues page**: a deliberately thrown error shows up with a readable stack trace.
-5. **Endpoint detail -> Spans tab**: DB queries appear as children showing the SQL text.
+5. **Endpoint detail -> Spans card**: DB queries appear as children showing the SQL text.
 
 With the `traceway` CLI (`--since` takes relative ranges like `1h`, `24h`, `7d`):
 

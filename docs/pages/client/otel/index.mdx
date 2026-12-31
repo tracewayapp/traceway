@@ -33,35 +33,41 @@ OpenTelemetry records three kinds of data, called signals. Each answers a differ
 
 ### Traces
 
-A **trace** follows one operation, such as a request or a queued job, through your system. It is a tree of **spans**: each span is one unit of work with a name, a start and end time, attributes and events. Its kind says what role the work played: `SERVER` for an incoming request, `CLIENT` for an outgoing call, `PRODUCER` and `CONSUMER` for sending and receiving a queued job, `INTERNAL` for work inside a process. When one service calls another, the trace context travels with the call in the `traceparent` header, so the spans of both services join one trace. An exception is recorded as an event on the span where it happened.
+A **trace** follows a request or job across services. Each **span** records one operation, including its name, duration, attributes and events. When an HTTP client sends the `traceparent` header and the server reads it, both services contribute spans to the same trace.
 
-Traceway stores every span and promotes the ones that matter to their own pages: the span where a request enters a service becomes an **Endpoint**, a `CONSUMER` span becomes a **Task**, a span with `gen_ai.*` attributes becomes an **AI Trace**, and an exception event becomes an **Issue**. See [Traces](/client/otel/traces) for the rules.
+In a backend project, open **Traces** to see how those operations fit together. Traceway also uses the span kind and attributes to identify requests, jobs and model calls.
+
+| Span kind | Typical use |
+| --- | --- |
+| `SERVER` | An incoming HTTP request appears under **Endpoints** |
+| `CLIENT` | An outgoing API call shows how long the service waited |
+| `PRODUCER` | A service puts work on a queue |
+| `CONSUMER` | A worker handles a queued job, listed under **Tasks** |
+| `INTERNAL` | Code inside a service, such as a calculation or a model call |
+
+Traceway can turn exception events into **Issues**. See [span mapping](/client/otel/traces#span-mapping) for the exact rules, including how to identify a call for **AI Traces**.
 
 ### Metrics
 
-A **metric** is a number measured over time: requests served, memory in use, queue length, request duration. Counters only go up, up-down counters and gauges move both ways, and histograms record a distribution so you can read percentiles. The SDK aggregates measurements in memory and exports them on an interval, with attributes such as `http.route` as tags.
+A **metric** measures a value over time. Use a counter for requests served, a gauge for memory in use, an up-down counter for the number of active requests and a histogram for request durations.
 
-Traceway shows metrics on dashboards, under **Metrics** in the sidebar, where you chart them and alert on them. Histograms keep their buckets, so percentiles stay correct across time and instances. Summary points are not supported. See [Metrics](/client/otel/metrics).
+The SDK exports measurements at intervals. Attributes such as `http.route` become tags. Open **Metrics** to chart them on a dashboard. Traceway combines histogram buckets across instances and time intervals to calculate percentiles. See [supported metric types](/client/otel/metrics#supported-metric-types).
 
 ### Logs
 
-A **log record** is a timestamped message with a severity, a body and attributes. OpenTelemetry does not replace your logging library: a bridge (a handler or an appender) forwards the records you already write into the OTel logs API. A record written while a span is active carries that span's trace id.
-
-Traceway shows them on **Logs**, and because of that trace id, a request's log lines also appear next to its spans. See [Logs](/client/otel/logs).
+A **log record** has a timestamp, severity, body and attributes. You can forward messages from your existing logger through a handler or appender. Search them in **Logs**. Records with a matching trace ID also appear below the spans on a request or task.
 
 ### Three signals, three exporters
 
-OTel treats traces, metrics and logs as three independent signals. Each one needs its own exporter wired into the SDK. Configuring a trace exporter does **not** start sending logs, and auto-instrumentation packages do not add a log exporter for you. This is the most common reason the Logs page stays empty.
+Send all three signals to the same host with the same project token. Each signal needs its own exporter. The paths below are relative to the OTLP base URL.
 
-| Signal | Path | What you must add | Without it |
-|--------|------|-------------------|------------|
-| Traces | `/v1/traces` | a trace exporter (`traceExporter` / `BatchSpanProcessor`) | No endpoints, tasks, spans or issues |
-| Metrics | `/v1/metrics` | a metric reader (`PeriodicExportingMetricReader`) | Empty dashboard widgets |
-| Logs | `/v1/logs` | a log record processor **and** a bridge from your logging library | Empty Logs page |
+| Signal | Path | What to configure |
+| --- | --- | --- |
+| Traces | `/v1/traces` | A trace exporter, typically with a batch span processor |
+| Metrics | `/v1/metrics` | A metric reader with a metrics exporter |
+| Logs | `/v1/logs` | A log record processor with a logs exporter, plus a bridge for your logger |
 
-Logs need one extra step the other two do not. The OTel log exporter only ships records emitted through the OTel logs API, so you also need a bridge from whatever you actually log with: `LoggingHandler` for Python's `logging`, an `slog` handler for Go, a Monolog handler for PHP, the built-in appenders for the Java agent. A plain `console.log` or `print` sends nothing.
-
-All three signals go to the same host and use the same project token. See [Logs](/client/otel/logs) for the per-language wiring.
+If **Traces** has data and **Logs** is empty, check both the log exporter and the bridge. For example, Python's `logging` uses a `LoggingHandler`. A plain `print` call bypasses it. See [Logs](/client/otel/logs) for examples in other languages.
 
 ## Set up your backend
 

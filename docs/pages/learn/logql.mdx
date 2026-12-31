@@ -54,7 +54,13 @@ curl -s -H "Authorization: Bearer $TRACEWAY_TOKEN" \
 | `/loki/api/v1/status/buildinfo` | GET | The Loki version the API follows (3.4.0) |
 | `/loki/api/v1/patterns`, `/detected_labels`, `/index/volume`, `/index/volume_range` | GET | Always empty: they serve Logs Drilldown |
 
-`query_range` takes `query`, `start` and `end` (default: the last hour), `step` for a metric query (default: about 250 points over the range), and for a log query `limit` (default 100, at most 5,000) and `direction` (`backward`, newest first, by default, or `forward`). When you omit `start`, `since=2h` selects the two hours before `end`. For log queries, `interval=1m` leaves at least one minute between returned entries in the selected direction. Times can be integer nanoseconds, seconds with up to nine fractional digits, or RFC 3339 timestamps. A log query is refused by `/query`, as in Loki 3: run it as a range query. The label endpoints take `start`, `end` or `since`, and look at the last 6 hours when the request has none.
+Use `query_range` for log searches. It takes a `query` and defaults to the last hour. The instant `query` endpoint accepts only metric queries.
+
+- **Time range.** Set `start` and `end`, or omit `start` and use `since=2h` for the two hours before `end`. Timestamps can be integer nanoseconds, seconds with up to nine fractional digits or RFC 3339 strings.
+- **Log results.** Set `limit` (default 100, maximum 5,000) and `direction` (`backward` for newest first, the default, or `forward` for oldest first). Use `interval=1m` to leave at least a minute between entries.
+- **Metric results.** Set `step` to choose the time between samples. By default, Traceway aims for about 250 points with a minimum step of one second.
+
+The label endpoints also take `start`, `end` and `since`. They default to the last six hours.
 
 Pushing logs, rules, alerts and `/tail` are not part of the API: Traceway receives logs over [OpenTelemetry](/client/otel/logs) and alerts with its own [rules](/learn/alerts).
 

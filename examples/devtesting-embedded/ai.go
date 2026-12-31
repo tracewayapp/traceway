@@ -5,6 +5,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"hash/fnv"
 	"html/template"
@@ -70,7 +71,17 @@ func missingChatKeyMessage() string {
 	return "To enable chat, set one provider key in examples/devtesting-embedded/.env (" + strings.Join(keys, ", ") + ")."
 }
 
-var aiHTTPClient = &http.Client{Timeout: 120 * time.Second}
+var aiHTTPClient = &http.Client{
+	Timeout: 120 * time.Second,
+	// A 307 or 308 can resend both the bearer token and the conversation.
+	CheckRedirect: func(req *http.Request, via []*http.Request) error {
+		origin := via[0].URL
+		if req.URL.Scheme != origin.Scheme || req.URL.Host != origin.Host || len(via) >= 10 {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	},
+}
 
 // --- Gateway wire types (OpenAI chat-completions compatible) ---
 
@@ -132,9 +143,7 @@ type orResponse struct {
 		CostUSD               json.RawMessage `json:"cost_usd"`
 		TotalCostMicrodollars *int64          `json:"total_cost_microdollars"`
 	} `json:"usage"`
-	Error *struct {
-		Message string `json:"message"`
-	} `json:"error"`
+	Error *struct{} `json:"error"`
 }
 
 func (r *orResponse) totalCost(system string) (float64, bool) {
@@ -292,31 +301,36 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
 	}
 
-	httpResp, err := aiHTTPClient.Do(httpReq)
-	if err != nil {
+	// Error bodies and malformed redirect URLs can echo credentials. Errors
+	// reach unauthenticated callers and, for sub-agents, the next prompt.
+	fail := func(reason string) (*orResponse, error) {
+		err := fmt.Errorf("%s: %s", gateway.system, reason)
 		span.SetStatus(codes.Error, err.Error())
 		return nil, err
 	}
+
+	httpResp, err := aiHTTPClient.Do(httpReq)
+	if errors.Is(err, context.DeadlineExceeded) {
+		return fail("request timed out")
+	}
+	if err != nil {
+		return fail("request failed")
+	}
 	defer httpResp.Body.Close()
+	if status := httpResp.StatusCode; status < 200 || status >= 300 {
+		return fail(fmt.Sprintf("HTTP %d %s", status, http.StatusText(status)))
+	}
 
 	body, err := io.ReadAll(httpResp.Body)
 	if err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, err
+		return fail("could not read response")
 	}
-
 	var resp orResponse
 	if err := json.Unmarshal(body, &resp); err != nil {
-		span.SetStatus(codes.Error, err.Error())
-		return nil, fmt.Errorf("%s returned non-JSON (%d): %.300s", gateway.system, httpResp.StatusCode, string(body))
+		return fail("invalid chat response")
 	}
-	if resp.Error != nil {
-		span.SetStatus(codes.Error, resp.Error.Message)
-		return nil, fmt.Errorf("%s error: %s", gateway.system, resp.Error.Message)
-	}
-	if len(resp.Choices) == 0 {
-		span.SetStatus(codes.Error, "no choices in response")
-		return nil, fmt.Errorf("%s returned no choices (%d): %.300s", gateway.system, httpResp.StatusCode, string(body))
+	if resp.Error != nil || len(resp.Choices) == 0 {
+		return fail("no chat completion returned")
 	}
 
 	completionJSON, _ := json.Marshal(map[string]any{"choices": resp.Choices})

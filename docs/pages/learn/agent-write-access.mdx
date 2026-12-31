@@ -6,21 +6,12 @@ description: "Enable scoped agent writes for an organization, choose which crede
 
 import { Callout, Tabs } from "nextra/components";
 
-Out of the box an AI agent can only read your telemetry. With write access it can also act on it: acknowledge a page, archive an issue once the fix shipped, snooze a noisy alert, write the post-mortem, set up alert rules, SLOs and on-call schedules, build a dashboard, and change what your browser apps collect.
+Agents have read-only access by default. With write access, you can ask an agent to acknowledge a page, snooze a noisy alert or archive an issue after a fix ships. See [what an agent can change](#what-an-agent-can-change) and [example prompts](#example-prompts).
 
-Write access is off until you turn it on. Setting it up takes two steps:
-
-| | What you do | Who | How often |
-|---|---|---|---|
-| **1** | [Turn on Agent Access](#step-1-turn-on-agent-access) in Settings | An organization owner or admin | Once per organization |
-| **2** | [Connect the write server](#step-2-connect-the-write-server) to your agent | Everyone who wants their agent to write | Once per MCP client |
-| **or** | [Install the write CLI and skill](#alternative-the-write-cli-and-skill) in place of step 2, for an agent that does not load skills over MCP | Same person | Once per machine |
-
-After that you ask your agent in plain language. The [example prompts](#example-prompts) show what to type.
+1. An owner or admin [turns on Agent Access](#step-1-turn-on-agent-access) once for the organization.
+2. Each person who wants to use it [connects the write MCP server](#step-2-connect-the-write-server). If your client can’t load skills over MCP, [install the write CLI and skill](#alternative-the-write-cli-and-skill) on your machine.
 
 ## Step 1: Turn on Agent Access
-
-Agent writes are refused for the whole organization until an owner or admin allows them.
 
 1. Open the project picker at the top of the sidebar and click the gear next to your organization. Only owners and admins see it.
 2. Scroll to the **Agent Access** card.
@@ -28,19 +19,19 @@ Agent writes are refused for the whole organization until an owner or admin allo
 
 <img src="/agent-write-access/agent-access-off.png" alt="The organization settings scrolled to the Agent Access card. The Allow agent writes switch is off, and the Agent activity table below it lists writes from the Write CLI that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2720} height={1720} decoding="async" loading="lazy" />
 
-The change applies at once, and switching it off again stops every agent write immediately. Reading is not affected either way.
+The switch takes effect immediately. Turning it off blocks further agent writes and leaves reads available.
 
-The same card is the audit log. Once the switch is on, **Agent activity** lists every write an agent makes in the organization: when, who, which credential (the write CLI, a named token, or a named MCP client), which project, the action, and the result. Writes that were refused because the switch was off are listed too. The log keeps 90 days.
+**Agent activity** shows the last 90 days of writes, including attempts blocked by this switch. Each entry identifies the user, credential, project, action, time and result.
 
 <img src="/agent-write-access/agent-access-on.png" alt="The Agent Access card with Allow agent writes switched on, an 'Agent writes are on' warning, and an Agent activity table whose newest rows are writes by a token named incident-bot (four archive and unarchive calls with status 200 and one rejected request with status 400), above earlier writes that were refused with status 403" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2124} height={2258} decoding="async" loading="lazy" />
 
 <Callout type="info">
-  The switch does not give anyone new permissions. An agent acts as the person who logged it in, with that person's role, so the agent of a `readonly` member cannot archive issues or change alerts either. See [Who can do what](#who-can-do-what).
+  An agent acts with your permissions. For example, if you have read-only access to a project, your agent can't archive its issues or change its alerts. See [Who can do what](#who-can-do-what).
 </Callout>
 
 ## Step 2: Connect the write server
 
-Every Traceway instance serves a write MCP server at `/mcp/write`. There is nothing to install: the server brings the write tools, the `traceway-write` skill and the guides it relies on, and the client logs in through your browser. It contains every read tool too, so an agent that writes needs only this server. You connect it like the [read server](/learn/ai-agents), under its own name:
+Connect your MCP client to `/mcp/write`. This server includes the read tools, the write tools and the `traceway-write` skill. You can use it on its own. The [standard server](/learn/ai-agents) at `/mcp` only offers read tools, even with a write token.
 
 <Tabs items={['Claude Code', 'Cursor', 'Other clients']}>
 <Tabs.Tab>
@@ -50,7 +41,7 @@ claude mcp add --transport http traceway-write https://cloud.tracewayapp.com/mcp
 claude mcp login traceway-write --no-browser
 ```
 
-Open the printed address in any browser, approve, and paste the redirect URL the page shows back into the prompt. Inside a session, `/mcp`, select `traceway-write` and choose **Authenticate** does the same.
+Open the printed address in a browser and approve the connection. Paste the redirect URL back into the prompt. From an open Claude Code session, you can also run `/mcp`, select `traceway-write` and choose **Authenticate**.
 
 </Tabs.Tab>
 <Tabs.Tab>
@@ -81,17 +72,13 @@ A client without OAuth can send a [write token](#write-tokens-for-automation) as
 </Tabs.Tab>
 </Tabs>
 
-Replace `cloud.tracewayapp.com` with your own host if you self-host. The approval page names the client, the account it will act as, and each of your organizations with what the login may do there. It says **Read and write** only where Step 1 is done and your role allows writes; everywhere else the login stays read only:
+If you self-host Traceway, use your server’s hostname in place of `cloud.tracewayapp.com`. Before approving, check the client name, the account and the access listed for each organization.
 
 <img src="/agent-write-access/mcp-write-consent.png" alt="The Connect an AI agent page: Claude Code (traceway-write) wants read and write access to Traceway on your behalf. Signed in as Alex Morgan, alex@acme.com. Acme (Owner, 3 projects) is marked Read and write, Globex (Member, 2 projects) Read only: writes off. A warning that it can change data where the list says read and write, and Approve and Deny buttons" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={856} height={1296} decoding="async" loading="lazy" />
 
-After **Approve**, paste the redirect URL into the client as described in [Connect an AI Agent](/learn/ai-agents#paste-the-redirect-url-into-the-client).
+If the approval page shows a redirect URL, [paste it into your client](/learn/ai-agents#paste-the-redirect-url-into-the-client).
 
-Three things to know:
-
-- **Step 1 still applies.** The organization switch is checked for every write, whichever way the agent connects.
-- **There is no selected project.** Name the project in your prompt ("in the checkout-api project, ..."), or let the agent list your projects and ask.
-- **`/mcp` is not enough.** The plain [`/mcp` server](/learn/ai-agents) is read only and never offers a write tool, even to a write credential. Writes need `/mcp/write`.
+Name the project in your prompt or ask the agent to list your projects. The remote server has no default project. Traceway checks the organization setting and your permissions on each write.
 
 In Claude Code the skill shows up as `/traceway-write:traceway-write`. If your agent does not list it, see [the alternative](#alternative-the-write-cli-and-skill) below.
 
@@ -103,7 +90,7 @@ The CLI can also run the write server locally, with its own login and selected p
 
 ### Install the write CLI
 
-`traceway-write` is the command-line tool the agent runs. It is a separate program from the read-only [`traceway` CLI](/learn/cli), with its own login, so installing it is a deliberate choice. It includes every read command of `traceway`, so you do not need both.
+`traceway-write` includes the read commands from the [`traceway` CLI](/learn/cli) and keeps a separate login.
 
 **Install it** (macOS and Linux):
 
@@ -135,7 +122,7 @@ You stay logged in for up to 90 days of inactivity. `traceway-write logout` ends
 
 ### Install the traceway-write skill
 
-The CLI gives the agent the commands. The skill teaches it how to use them: how alert rules, channels, escalation policies and schedules fit together, which JSON each command takes, and the working rules it follows (look at the current configuration first, change only what you asked for, read the result back).
+The `traceway-write` skill explains the commands and their JSON inputs. It instructs the agent to inspect the current configuration, make only the requested changes and verify the result.
 
 <Tabs items={['Any agent', 'Claude Code plugin']}>
 <Tabs.Tab>
@@ -146,7 +133,7 @@ Works with Claude Code, Cursor, Codex and every other agent that reads `SKILL.md
 npx skills add tracewayapp/skills --all
 ```
 
-This installs all four Traceway skills. The write skill relies on two of the others: `traceway` to investigate before it changes anything, and `traceway-learn` to explain how a feature works. To install only the write skill, use `--skill traceway-write` in place of `--all`.
+This installs all four Traceway skills. The write skill uses `traceway` to investigate and `traceway-learn` to explain features. If you have those skills already, replace `--all` with `--skill traceway-write`.
 
 You invoke it as `/traceway-write`.
 
@@ -177,9 +164,9 @@ Ask for something small and harmless, such as marking an endpoint as expected-sl
 by design. Mark it as expected-slow at 1500 ms.
 ```
 
-Over MCP you can also type the request without the slash command. The agent tells you what it is about to change, makes the change, and reads it back. Then open **Organization Settings > Agent Access**: the write is the first row of **Agent activity**.
+Over MCP you can also ask in plain language. An owner or admin can verify the change in **Organization Settings > Agent Access > Agent activity**.
 
-If the agent reports that the write was refused, the message says which of the layers stopped it. See [When a write is refused](#when-a-write-is-refused).
+If Traceway blocks the change, look up the message in [When a write is refused](#when-a-write-is-refused).
 
 ## What an agent can change
 
@@ -189,25 +176,23 @@ If the agent reports that the write was refused, the message says which of the l
 | **Post-mortems** | Create a post-mortem and edit its title, body, tags and incident link |
 | **Alerts** | Create, change, delete and test notification channels (email, Slack, webhook, GitHub, Pushover, Telegram, on-call escalation), and create, change and delete alert rules of every type |
 | **Monitors** | Create and manage HTTP and TCP monitors. Manage existing browser monitors, including their schedule and state. A person writes, manually tests and reviews Playwright probes and creates or edits them by hand in the dashboard. |
-| **Status pages** | Create, change and delete the organization's status pages: title, slug, monitors, description, public visibility and custom domain. Recording incidents and posting public timeline updates stays in the dashboard. |
+| **Status pages** | Owners and admins can create, edit and delete status pages. Use the dashboard to record incidents and post public updates. |
 | **SLOs** | Create, change, pause and delete service level objectives, and add their burn-rate and budget alerts |
 | **On-call routing** | Create and change teams and their members and projects, schedules and overrides, and escalation policies |
 | **Your own notifications** | Add and change your contact methods and your high and low urgency notification chains |
 | **Dashboards** | Create or replace dashboards from JSON and apply them to the project, and issue an expiring share link |
-| **Browser and Flutter collection** | Create, change, reorder and delete the [remote SDK config](/learn/remote-config) rules of a project (its **Data Collection** rules) |
+| **Browser and mobile collection** | Create, edit, reorder and delete [Data Collection rules](/learn/remote-config) for browser, Flutter, Android, iOS and React Native projects |
 | **Tokens** | Create a read-only token for yourself, for example for a backend that embeds dashboards |
 
 Every read command and read tool is available too, so the same agent investigates first and then acts.
 
 ### What an agent cannot change
 
-Everything not listed above stays in the dashboard. That includes recording status page incidents, posting public incident updates, uploading status page logos, inviting, removing or changing members, project settings, revoking tokens, creating write tokens, and starting a targeted SDK capture. A new feature is never reachable by an agent until it is added to the agent allowlist on purpose.
+Use the dashboard to manage members, change project settings, revoke tokens, issue write tokens, start targeted SDK captures, upload status page logos or publish incident updates.
 
 ## Example prompts
 
-The examples use `/traceway-write`, the name of the skill installed as files. Over the write server in Claude Code it is `/traceway-write:traceway-write`, with the Claude Code plugin `/tw-write:traceway-write`, and over MCP you can also type the request without a command. The skill also loads on its own when you ask an agent to change something in Traceway.
-
-For every request the agent looks at the current state, tells you what it will change, applies it, and reads the result back. It changes only what you asked for.
+Use `/traceway-write` with the file-based skill, `/traceway-write:traceway-write` when Claude Code loads it over MCP or `/tw-write:traceway-write` with the Claude Code plugin. Over MCP you can also omit the command.
 
 ### During an incident
 
@@ -376,7 +361,7 @@ traceway-write notification-chains replace --file chains.json
 traceway-write dashboards import --file dashboard.json [--mode create|upsert]
 traceway-write dashboards embed <id> --timeframe 7d --expires-in-days 3
 
-# Browser and Flutter collection
+# Browser and mobile collection
 traceway-write opamp rules create --file rule.json
 traceway-write opamp rules update <id> --file rule.json --expected-updated-at <updatedAt>
 traceway-write opamp rules reorder <id> <id> ...
@@ -399,7 +384,7 @@ The MCP server offers the same actions as tools:
 | On-call routing | `create_team`, `update_team`, `delete_team`, `set_team_members`, `set_team_projects`, `create_oncall_schedule`, `update_oncall_schedule`, `delete_oncall_schedule`, `create_oncall_override`, `delete_oncall_override`, `create_escalation_policy`, `update_escalation_policy`, `delete_escalation_policy` |
 | Your own notifications | `create_contact_method`, `update_contact_method`, `delete_contact_method`, `test_contact_method`, `verify_contact_method`, `resend_contact_method_code`, `set_user_notification_rules` |
 | Dashboards | `import_dashboards`, `create_dashboard_embed` |
-| Browser and Flutter collection | `create_sdk_config_rule`, `update_sdk_config_rule`, `reorder_sdk_config_rules`, `delete_sdk_config_rule` |
+| Browser and mobile collection | `create_sdk_config_rule`, `update_sdk_config_rule`, `reorder_sdk_config_rules`, `delete_sdk_config_rule` |
 | Tokens | `create_read_token` |
 
 Commands that take a document read it from `--file` as JSON. `traceway-write <resource> validate <action> --file F` checks a file offline before you send it. The JSON of each document is described in [Alerts](/learn/alerts#configure-alerting-with-the-cli-or-mcp), [SLOs](/learn/slos#manage-slos-with-the-cli-or-mcp), [On-Call](/learn/on-call#configure-on-call-with-the-cli-or-mcp), [Dashboards](/learn/dashboards#build-dashboards-with-the-cli-or-an-ai-agent) and the [remote SDK config reference](/learn/remote-config/reference).
@@ -423,51 +408,53 @@ Three things have to agree before a write goes through. The server checks all th
 | **The organization allows it** | **Allow agent writes** is on in Organization Settings > Agent Access. | Organization owners and admins |
 | **Your role allows it** | The agent acts as you. What the dashboard would refuse you, it refuses your agent. | Your role and per-project overrides |
 
-What each role's agent can do:
+With a write credential and Agent Access enabled, the following permissions apply by default.
 
 | Role | Its agent can |
 |---|---|
 | `owner`, `admin` | Everything in [What an agent can change](#what-an-agent-can-change) |
-| `user` | Everything except teams, schedules and escalation policies. It can still create schedule overrides. |
-| `readonly` | Acknowledge and resolve pages, create schedule overrides, and manage its own contact methods, notification chains and read tokens |
+| `user` | Manage project resources and import dashboards. Managing teams, schedules, escalation policies and status pages requires an owner or admin. Any member can create schedule overrides. |
+| `readonly` | Acknowledge and resolve pages, create schedule overrides, manage personal contact methods and notification chains, and create personal read tokens |
 
-A per-project role override counts the same way as in the dashboard: a member who is `readonly` in one project cannot write there, even with a write login.
+A project override can grant or remove project write access for a `user` or `readonly` member. For example, a `user` with read-only access to a project can still acknowledge a page there but can't change its alert rules. Dashboard imports require organization write access, and applying a dashboard also requires write access to the target project.
 
 ## Write tokens for automation
 
-A script, a CI job or an agent running without a browser logs in with a token instead. In **Account > Personal Access Tokens**, click **New Token** and set **Access** to **Read and write**:
+For CI jobs and scripts, open the menu under your name at the bottom of the sidebar. Select **Personal Access Tokens > New Token** and set **Access** to **Read and write**.
 
 <img src="/agent-write-access/write-token-dialog.png" alt="The New Token dialog on the Personal Access Tokens page with Access set to Read and write, a 'Write tokens change shared data' warning, and Expiration set to 30 days" style={{ maxWidth: '100%', height: 'auto', marginTop: '16px' }} width={2200} height={1600} decoding="async" loading="lazy" />
 
 Write tokens start with `tww_`, so they stand out in logs and secret scanners, and they must expire within 90 days. Read tokens start with `twp_` and are the default. The token is shown once.
 
-Give it to the CLI without putting it on the command line:
+Store the token in your CI secret manager as `TRACEWAY_WRITE_TOKEN`. To save a CLI login, pass it through standard input.
 
 ```bash
 printf '%s' "$TRACEWAY_WRITE_TOKEN" | \
   traceway-write login --url https://cloud.tracewayapp.com --token-stdin
 ```
 
-Or to an MCP client:
+For a remote MCP connection, configure your client to send the token as a bearer credential. For example, in Claude Code you can register the server with a header.
 
 ```bash
-# remote server
 claude mcp add --transport http traceway-write https://cloud.tracewayapp.com/mcp/write \
   --header "Authorization: Bearer $TRACEWAY_WRITE_TOKEN"
-
-# local server, no stored login: set these in the environment of `traceway-write mcp`
-TRACEWAY_URL=https://cloud.tracewayapp.com
-TRACEWAY_TOKEN=tww_...
-TRACEWAY_PROJECT=<project-id>   # optional default project
 ```
 
-Storing a read token (`twp_`) in `traceway-write` does not make it writable: the server refuses its writes.
+To start a local MCP server without a saved login, pass the URL and token in its environment. Set `TRACEWAY_PROJECT` to a project ID if you want a default project.
 
-An agent with write access can create **read** tokens for you (`traceway-write tokens create`), for example for a backend that embeds dashboards. It cannot create write tokens, so write access never outlives the credential that has it. A read token created this way does not expire unless you ask for an expiry. Revoke it in **Account > Personal Access Tokens**.
+```bash
+TRACEWAY_URL=https://cloud.tracewayapp.com \
+TRACEWAY_TOKEN="$TRACEWAY_WRITE_TOKEN" \
+traceway-write mcp
+```
+
+A read token (`twp_`) stays read-only even when you use it with `traceway-write`.
+
+An agent can use `traceway-write tokens create` to create a read-only token for your account, for example to embed dashboards. These tokens last until revoked unless you set an expiry. To revoke one, open **Personal Access Tokens** from the menu under your name. Agents can't create write tokens.
 
 ## When a write is refused
 
-A refusal is a decision, not an error to work around. The agent reports the message and stops.
+Check the message from Traceway to see which permission is missing.
 
 | Message | Cause | Fix |
 |---|---|---|

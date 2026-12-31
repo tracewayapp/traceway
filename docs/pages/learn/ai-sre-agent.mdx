@@ -1,14 +1,14 @@
 ---
-description: "Run the Traceway AI SRE agent on your infrastructure to investigate production errors and open pull requests with proposed fixes."
+description: "Run the Traceway AI SRE agent on your own machine to investigate alerts, propose fixes on GitHub and acknowledge on-call pages."
 ---
 
 # AI SRE Agent
 
 import { Callout } from "nextra/components";
 
-The [Traceway AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent) answers production alerts with pull requests. It runs on your own machine or a server you control, watches Traceway, and when an alert fires it starts Claude Code, Codex or OpenCode in a fresh git worktree of your code. The coding tool finds the root cause with the [traceway CLI](/learn/cli), proves a fix with your tests, and the agent opens a pull request that explains what happened. When the cause is not in the code, such as infrastructure or a dependency, it opens a GitHub issue instead. If the error paged someone, the agent acknowledges the page once the pull request is open; when it cannot fix the error, the page keeps escalating to people.
+The [Traceway AI SRE agent](https://github.com/tracewayapp/traceway-ai-sre-agent) investigates alerts on a machine you control. It runs Claude Code, Codex or OpenCode in a separate Git worktree, where the tool can inspect telemetry with the [Traceway CLI](/learn/cli), change code and run your tests.
 
-The agent leaves merging to your team.
+For a code fix, the agent opens a pull request for your team to review and merge. If the problem lies elsewhere, it can open a GitHub issue with its findings. By default, the agent acknowledges an on-call page only when it has a pull request for the fix.
 
 | | AI SRE agent | [Auto-Fix](/learn/auto-fix) |
 |---|---|---|
@@ -17,36 +17,31 @@ The agent leaves merging to your team.
 | Coding tool | Claude Code, Codex or OpenCode, already logged in on the machine | Claude Code with an API key in CI, or your own agent |
 | On-call pages | Can acknowledge them | Not involved |
 
-This page covers what the agent reacts to, what Traceway needs for it to get work, and how to tell why it is idle. Every config option is in the agent's [README](https://github.com/tracewayapp/traceway-ai-sre-agent#readme) and its [`config.example.yaml`](https://github.com/tracewayapp/traceway-ai-sre-agent/blob/main/config.example.yaml).
-
 ## What the agent reacts to
 
-The agent reads two sources, both on by default:
+Every 30 seconds, the agent checks both sources in each configured project.
 
-| Source | What it reads | What Traceway needs |
-|---|---|---|
-| `pages` | Open [on-call pages](/learn/on-call). The only kind the agent can acknowledge. | An alert rule that sends to an [escalation policy](/learn/alerts#paging-with-an-escalation-policy) channel, with a policy and a schedule behind it. Without one, Traceway never opens a page. |
-| `alert_history` | Notifications that alert rules already sent to an ordinary channel: email, Slack, Telegram, a webhook and so on. | Only the alert rules. Needs `traceway` CLI 2.0.11 or newer. |
+| Source | What it reads |
+|---|---|
+| `alert_history` | Entries in **Alerts > History** from the last 60 minutes. Requires `traceway` CLI 2.0.11 or later. |
+| `pages` | Open [on-call pages](/learn/on-call). Only pages can be acknowledged. |
 
-Most teams start with rules that send email or Slack and have no on-call schedule. For them `alert_history` is the source that matters. With `sources: [pages]` and no escalation channel the agent polls forever and never gets work.
-
-By default the agent reacts to every [rule type](/learn/alerts#rule-types). `new_error` ([New Issue](/learn/alerts#new-issue)) and `error_regression` ([Error Regression](/learn/alerts#error-regression)) point at one issue with a stack trace. Latency, Apdex, metric and other alerts are investigated from the rule and its telemetry. To narrow it, list the rule types you want. The filter applies to both sources:
+The default is to investigate all [rule types](/learn/alerts#rule-types). To limit both sources to [New Issue](/learn/alerts#new-issue) and [Error Regression](/learn/alerts#error-regression), add this to the `traceway` section of your config.
 
 ```yaml
 traceway:
-  sources: [pages, alert_history]              # the default
-  rule_types: [new_error, error_regression]    # only these two; the default, [], is every rule type
+  rule_types: [new_error, error_regression]
 ```
 
-A rule that keeps firing does not start a job each time. Alerts of one project that fire within two minutes of each other are investigated together, and a repeat of an open incident within 24 hours is added to its issue or pull request without a new run. The README explains [how alerts become incidents](https://github.com/tracewayapp/traceway-ai-sre-agent#incidents) and how closing an issue as **Not planned** or **Completed** changes what happens next time.
+Omit `rule_types` or set it to `[]` to restore all rule types.
 
-`alert_history` looks back 60 minutes on every poll (`alert_history_lookback_minutes`). An alert sent while the agent was stopped for longer than that is not picked up. [Run it by hand](#run-one-job-by-hand) instead.
+The agent groups alerts from the same project into one investigation. By default, it waits two minutes after the latest alert, up to ten minutes in total. If the same rule or error repeats within 24 hours of an open incident's last alert, the agent updates that incident without starting the coding tool again. It summarizes repeats in a comment at most once every six hours. See [how the agent handles incidents](https://github.com/tracewayapp/traceway-ai-sre-agent#incidents) for the settings and what happens after an issue closes.
 
 ## What Traceway needs
 
-1. **An alert rule in every project the agent watches.** Start with a **New Issue** rule, and an **Error Regression** rule if you archive fixed issues, as in [Alerts, Step 2](/learn/alerts#step-2-create-a-rule). Any channel works. A rule that already emails your team is enough.
-2. **For pages, an escalation channel.** Follow [On-Call](/learn/on-call) through [Step 4](/learn/on-call#step-4-connect-your-alerts-to-the-policy). To have the agent take only the pages meant for it, put a member for the agent on the schedule and set `only_paged_user` in its config.
-3. **For acknowledging pages, Agent Access.** An organization admin turns on **Organization Settings > Agent Access > Allow agent writes**. See [Agent Write Access](/learn/agent-write-access). Without it the agent still opens pull requests, but pages keep escalating.
+- **To investigate alerts**, [create a rule](/learn/alerts#step-2-create-a-rule) in each project. An existing email or Slack rule is enough.
+- **To investigate pages**, send a rule to an [escalation policy](/learn/alerts#paging-with-an-escalation-policy). Set `only_paged_user` to restrict the agent to pages delivered to a particular member. This setting leaves alert history unchanged. Use `sources: [pages]` if you want to handle only those pages.
+- **To acknowledge pages**, an owner or admin must enable **Organization Settings > Agent Access > Allow agent writes**. The agent also needs a [write login](/learn/agent-write-access). To leave acknowledgements to responders, set `acknowledge: never` under `traceway`.
 
 ## Set it up
 
@@ -56,108 +51,78 @@ A rule that keeps firing does not start a job each time. Alerts of one project t
 curl -fsSL https://raw.githubusercontent.com/tracewayapp/traceway-ai-sre-agent/main/scripts/install.sh | sh
 ```
 
-This puts `traceway-sre-agent` in `~/.local/bin`. It runs on Linux and macOS as your own user. The machine also needs `git` with push access to your repositories, `gh` logged in, and `claude`, `codex` or `opencode` logged in.
+The installer puts `traceway-sre-agent` in `~/.local/bin` on Linux or macOS. Run it as a user with Git push access to the repositories. Sign in to GitHub with `gh` and configure one coding tool on that machine (`claude`, `codex` or `opencode`).
 
-### Log in the Traceway CLIs
+### Sign in to the Traceway CLIs [#log-in-the-traceway-clis]
 
-The agent reads Traceway through the `traceway` CLI and acknowledges pages through `traceway-write`. Install both:
+Install the read CLI. Create a [read-only personal access token](/learn/cli-auth#personal-access-tokens) and pass it to the CLI through standard input. This example reads the token from `TRACEWAY_TOKEN` and saves the login in a profile named `sre`. For self-hosted Traceway, use your server URL throughout.
 
 ```bash
 curl -fsSL https://cli.tracewayapp.com/install.sh | sh
+printf '%s\n' "$TRACEWAY_TOKEN" | traceway login --url https://cloud.tracewayapp.com --profile sre --token-stdin
+```
+
+If the agent will acknowledge pages, install the write CLI and sign in separately.
+
+```bash
 curl -fsSL https://cli.tracewayapp.com/install.sh | sh -s -- --write
-```
-
-Log `traceway` in with a read-only [personal access token](/learn/cli-auth#personal-access-tokens), in a profile of its own. Pick **No expiration** or note the expiry date:
-
-```bash
-traceway login --url https://cloud.tracewayapp.com --profile sre --token-stdin
-```
-
-<Callout type="info">
-Prefer a token for the agent over a browser login. A browser login [renews itself](/learn/cli-auth#how-a-login-works) every 15 minutes with a refresh token that works once. If the CLI cannot save the renewed login, for example because the disk is full, it presents the old refresh token on the next poll, the server ends the session, and the agent stops reading Traceway until someone logs in again. A token has nothing to renew.
-</Callout>
-
-Log `traceway-write` in only if the agent should acknowledge pages. A write token must expire within 90 days, so a browser login is the practical choice here:
-
-```bash
 traceway-write login --url https://cloud.tracewayapp.com --profile sre
 ```
 
 ### Configure
 
-Create the config from the example and fill in your projects:
-
-```bash
-mkdir -p ~/.config/traceway-sre-agent
-curl -fsSL https://raw.githubusercontent.com/tracewayapp/traceway-ai-sre-agent/main/config.example.yaml \
-  -o ~/.config/traceway-sre-agent/config.yaml
-```
-
-A complete config:
+Save the following as `~/.config/traceway-sre-agent/config.yaml`. Replace the project name, repository paths and test commands with your own. The [example configuration](https://github.com/tracewayapp/traceway-ai-sre-agent/blob/main/config.example.yaml) lists all options.
 
 ```yaml
 agent:
-  tool: claude-code          # or codex, or opencode
-  model: opus
-  effort: high
+  tool: claude-code  # or codex or opencode
 
 traceway:
   server_url: https://cloud.tracewayapp.com
-  profile: sre               # the profile you logged `traceway` in with
-  write_profile: sre         # the profile you logged `traceway-write` in with
-
-forge:
-  draft_prs: false             # open PRs ready for review (default: true)
+  profile: sre
+  acknowledge: never
 
 projects:
-  - traceway_project: My Backend          # project name or id in Traceway
+  - traceway_project: My Backend
     repos:
-      - path: ~/code/my-backend           # local checkout of its code
-        allowed_commands: ["go test ./..."]   # what the agent may run to prove a fix
+      - path: ~/code/my-backend
+        allowed_commands: ["go test ./..."]
       - path: ~/code/my-frontend
         allowed_commands: ["npm test"]
 ```
 
-The first entry in each project's `repos` list determines where the agent opens GitHub issues.
-The coding tool also starts in that repository's worktree. In this example, issues go to
-`my-backend`. A fix that changes only `my-frontend` opens a PR there. A fix that changes both
-repositories opens one PR in each.
+This example leaves pages open for responders. To acknowledge pages after opening a pull request, change `acknowledge` to `on_pr` and add `write_profile: sre` under `traceway`.
 
-Pull requests are drafts by default. Set `forge.draft_prs` to `false`, as above, to open every
-new PR ready for review across all configured projects.
+The coding tool starts in the first repository. The agent opens issues there and a separate pull request in each repository it changes. Pull requests start as drafts. Set `draft_prs: false` under `forge` to mark them ready for review.
 
-`traceway-sre-agent config` shows which config file is in use and ends with `It loads without errors.` when it is valid.
-
-If the service is already running, let active jobs finish, then run `traceway-sre-agent service install` again to load the updated config.
+Run `traceway-sre-agent config` to validate the file and confirm which one the agent found. A local `./config.yaml` takes precedence over the file in your home directory. To reload a running service, let active jobs finish and run `traceway-sre-agent service install` again.
 
 ### Check and start it
 
-```bash
-traceway-sre-agent --check            # every tool, login, project and repository
-traceway-sre-agent service install    # run in the background, start at login
-```
-
-`--check` prints a line per dependency and the command that fixes each failure. On Linux, run `loginctl enable-linger $USER` once to keep the service running while you are logged out.
-
-The service updates itself: three times a day it checks GitHub for a new release and restarts onto it once no job is running. Set `runtime.auto_update: false` in the config to update by hand instead.
-
-## Check that it works
-
-The service log is `~/.local/state/traceway-sre-agent/logs/service.log`. Its first lines name the sources in use:
-
-```
-INFO polling every 30s, https://cloud.tracewayapp.com: My Backend -> 2 repo(s) tool="Claude Code" model="opus" effort="high" sources=[Pages, AlertHistory]
-```
-
-To see what the agent would do with the notifications pending right now, without running the coding tool, pushing or opening anything:
+Check your tools, logins, projects and repositories before starting the service. The check makes a real request to your coding tool. Add `--offline` to skip that request.
 
 ```bash
+traceway-sre-agent --check
 traceway-sre-agent --once --dry-run
 ```
 
+The dry run shows pending work without starting the coding tool, pushing changes, opening issues or acknowledging pages. When you're ready, install the service.
+
+```bash
+traceway-sre-agent service install
+```
+
+The service starts at login. On Linux, run `loginctl enable-linger "$USER"` to keep it running after logout.
+
+The service checks GitHub for updates every eight hours and restarts on the new version after active jobs finish. To update manually, set `auto_update: false` under `runtime`.
+
+## Check that it works
+
+Run `traceway-sre-agent service status`. In `~/.local/state/traceway-sre-agent/logs/service.log`, look for your project name, polling interval and enabled sources. With both sources enabled, the log includes `sources=[Pages, AlertHistory]`.
+
 ### Run one job by hand
 
-`trigger` runs the whole pipeline for one issue without waiting for an alert. Use it for an issue that fired before the agent was running:
+Use `trigger` to investigate an existing Traceway issue, even if its alert has aged out of history. This runs a real job and can publish to GitHub.
 
 ```bash
 traceway-sre-agent trigger --project "My Backend" --issue 927eb0316311e138
@@ -167,15 +132,14 @@ The issue hash is the 16 characters after `/issues/` in the issue's URL.
 
 ## When the agent does nothing
 
-Work through these in order:
-
-1. **The log says `sources=[Pages]`.** The config pins the agent to on-call pages. Unless a rule in the project sends to an escalation channel, add `alert_history` to `sources` and restart the service.
-2. **The alert's rule type is filtered out.** This only happens when the config sets `rule_types`. Compare it with the rule type in the project's notification history.
-3. **The notification is older than the lookback.** `alert_history` only sees the last 60 minutes. Use [`trigger`](#run-one-job-by-hand).
-4. **The log says `could not poll the ... source`.** The agent logs a failing source once and stays quiet until it recovers, when it logs `the ... source recovered`. The usual cause is a login that ended. Run `traceway --profile sre projects list` to see the error, log in again, and the agent recovers on its next poll without a restart.
-5. **The alert repeats an open incident.** The agent adds it to the issue or pull request it already opened, without a new run, and lists such repeats there in one comment at most every six hours.
-6. **The agent has nothing in its state.** `~/.local/state/traceway-sre-agent/state.json` lists every notification the agent handled. An empty `handled` means it never picked one up.
+| What you see | What to check |
+|---|---|
+| The log shows `sources=[Pages]` | Only open pages qualify. Enable `alert_history` to include ordinary channel notifications. |
+| One rule never starts a job | Compare its type with `rule_types`. For pages, check whether `only_paged_user` limits who qualifies. |
+| The alert arrived while the service was stopped | The history window defaults to 60 minutes. Adjust `alert_history_lookback_minutes` or [run a job for the issue](#run-one-job-by-hand). |
+| The same alert fired again | Check the existing issue or pull request. The agent may have grouped it with an open incident. |
+| The log says `could not poll` | Run `traceway --profile sre projects list` and renew the login if needed. The agent logs the failure once and reports when the source recovers. |
 
 <Callout type="warning">
-A failing source is easy to miss, because the agent keeps running. Give the agent a project of its own in Traceway, set its `telemetry` section so its failures arrive there as issues, and add a **New Issue** rule to that project that notifies you.
+  To catch polling failures, send the agent's own telemetry to a separate Traceway project and set up a **New Issue** rule that notifies your team.
 </Callout>

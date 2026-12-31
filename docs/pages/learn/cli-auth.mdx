@@ -121,11 +121,11 @@ A token has one of two access levels:
 - **Read only** (`twp_`, the default) reads telemetry, monitors, pages, alerts and post-mortems. It never changes anything.
 - **Read and write** (`tww_`) can also make the changes listed in [Agent Write Access](/learn/agent-write-access), in organizations where an admin turned agent writes on. It must expire within 90 days. The read-only `traceway` CLI refuses to store it: use it with `traceway-write`.
 
-Whatever its access level, a token only reaches what the CLI and the MCP server use. Creating projects, managing the members or settings of an organization, revoking tokens and approving a login are refused, so a leaked token cannot be used to take over the account. A read-only token cannot create tokens either. A write token can create read-only tokens, never write tokens.
+Tokens can access only the routes allowed for the CLI and MCP. They can't create projects, manage organization membership or settings, revoke tokens or approve logins. A write token can create read-only tokens for its owner when agent writes are enabled. A read-only token can't create tokens.
 
 ### Revoke a token
 
-In **Account > Personal Access Tokens**, click the bin icon in the token's row and confirm with **Revoke Token**. Every CLI and script that uses the token stops working at once.
+Click your name at the bottom of the sidebar and open **Personal Access Tokens**. Select the bin icon on the token's row and confirm with **Revoke Token**. Scripts and clients using that token lose access immediately.
 
 `traceway logout` does not revoke a token. It only removes the token from that machine.
 
@@ -281,7 +281,7 @@ Both take their URLs from `APP_BASE_URL`, or from the request headers when it is
 | `the login request was denied` | Someone clicked **Deny** on the approval page. Run `traceway login` again and approve it. |
 | **Code not found** or **Code expired** on the login page | The code was mistyped, or it is older than ten minutes. Compare it with the terminal, or start a new login. |
 | `invalid email or password` | The password login was refused. Check the email and the password, or log in with your browser. |
-| `session expired or invalid` during `login --token` | The token is mistyped, expired or revoked. Create a new one in **Account > Personal Access Tokens**. |
+| `session expired or invalid` during `login --token` | The token is mistyped, expired or revoked. Choose **Personal Access Tokens** from the menu under your name and create a new token. |
 | `this is a write token (tww_)` | A write token was given to the read-only CLI. Use it with `traceway-write`, or create a **Read only** token. |
 | `session expired or invalid` on any other command | The login ended: 90 days without use, or a token that expired or was revoked. Run `traceway login` again. |
 | `this server does not support the browser device-login flow` | The server is too old for the browser login. Log in with `--password`, or upgrade the server. |

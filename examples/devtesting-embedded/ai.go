@@ -21,6 +21,8 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
+const aiAPINetwork = "aiapi-network"
+
 // The first configured provider wins. Select its credentials and model together
 // so the chat page, the gateway request and the gen_ai span always agree.
 var chatProviders = []struct {
@@ -39,7 +41,7 @@ var chatProviders = []struct {
 	{"HOPSCOTCH", "hopscotch", "https://api.hopscotchlabs.ai/v1/chat/completions", "z-ai/glm-5.3"},
 	{"OPENROUTER", "openrouter", "https://openrouter.ai/api/v1/chat/completions", "anthropic/claude-sonnet-5"},
 	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
-	{"AIAPI_NETWORK", "aiapi-network", "https://api.aiapi.network/v1/chat/completions", "deepseek-v4.1-flash"},
+	{"AIAPI_NETWORK", aiAPINetwork, "https://api.aiapi.network/v1/chat/completions", "deepseek-v4.1-flash"},
 }
 
 type chatGateway struct {
@@ -104,10 +106,11 @@ type orToolDef struct {
 }
 
 type orRequest struct {
-	Model    string      `json:"model"`
-	Messages []orMessage `json:"messages"`
-	Tools    []orTool    `json:"tools,omitempty"`
-	Usage    struct {
+	Model     string      `json:"model"`
+	Messages  []orMessage `json:"messages"`
+	Tools     []orTool    `json:"tools,omitempty"`
+	MaxTokens int         `json:"max_tokens,omitempty"`
+	Usage     struct {
 		Include bool `json:"include"`
 	} `json:"usage"`
 }
@@ -122,16 +125,33 @@ type orResponse struct {
 	Model   string     `json:"model"`
 	Choices []orChoice `json:"choices"`
 	Usage   struct {
-		PromptTokens          int64   `json:"prompt_tokens"`
-		CompletionTokens      int64   `json:"completion_tokens"`
-		TotalTokens           int64   `json:"total_tokens"`
-		Cost                  float64 `json:"cost"`
-		CostUSD               float64 `json:"cost_usd"`
-		TotalCostMicrodollars *int64  `json:"total_cost_microdollars"`
+		PromptTokens          int64           `json:"prompt_tokens"`
+		CompletionTokens      int64           `json:"completion_tokens"`
+		TotalTokens           int64           `json:"total_tokens"`
+		Cost                  *float64        `json:"cost"`
+		CostUSD               json.RawMessage `json:"cost_usd"`
+		TotalCostMicrodollars *int64          `json:"total_cost_microdollars"`
 	} `json:"usage"`
 	Error *struct {
 		Message string `json:"message"`
 	} `json:"error"`
+}
+
+func (r *orResponse) totalCost(system string) (float64, bool) {
+	if micros := r.Usage.TotalCostMicrodollars; system == "trustedrouter" && micros != nil {
+		return float64(*micros) / 1_000_000, true
+	}
+	cost := r.Usage.Cost
+	// Other gateways may use cost_usd for an unrelated value of a different type.
+	if system == aiAPINetwork && cost == nil && len(r.Usage.CostUSD) != 0 {
+		if err := json.Unmarshal(r.Usage.CostUSD, &cost); err != nil {
+			return 0, false
+		}
+	}
+	if cost == nil || *cost < 0 {
+		return 0, false
+	}
+	return *cost, *cost > 0 || system == aiAPINetwork
 }
 
 func mustSchema(v string) json.RawMessage { return json.RawMessage(v) }
@@ -236,6 +256,10 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	gateway := cc.gateway
 	reqBody := orRequest{Model: gateway.model, Messages: messages, Tools: agent.Tools}
 	reqBody.Usage.Include = true
+	if gateway.system == aiAPINetwork {
+		// AI API uses the output limit to size its credit reservation.
+		reqBody.MaxTokens = 2000
+	}
 
 	payload, err := json.Marshal(reqBody)
 	if err != nil {
@@ -264,7 +288,7 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 	httpReq.Header.Set("Content-Type", "application/json")
 	httpReq.Header.Set("Authorization", "Bearer "+gateway.apiKey)
 	// X-Title is optional app attribution. Keep it for the existing gateways.
-	if gateway.system != "trustedrouter" {
+	if gateway.system != "trustedrouter" && gateway.system != aiAPINetwork {
 		httpReq.Header.Set("X-Title", "traceway devtesting-embedded")
 	}
 
@@ -304,9 +328,7 @@ func (cc *chatContext) callGateway(ctx context.Context, agent agentDef, messages
 		attribute.String("gen_ai.response.finish_reason", resp.Choices[0].FinishReason),
 		attribute.String("gen_ai.completion", string(completionJSON)),
 	)
-	if micros := resp.Usage.TotalCostMicrodollars; gateway.system == "trustedrouter" && micros != nil {
-		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", float64(*micros)/1_000_000))
-	} else if cost := cmp.Or(resp.Usage.Cost, resp.Usage.CostUSD); cost > 0 {
+	if cost, ok := resp.totalCost(gateway.system); ok {
 		span.SetAttributes(attribute.Float64("gen_ai.usage.total_cost", cost))
 	}
 

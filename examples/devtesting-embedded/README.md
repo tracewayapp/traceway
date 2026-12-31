@@ -102,7 +102,8 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # TRUSTEDROUTER_API_KEY=...
 # TRUSTEDROUTER_MODEL=deepseek/deepseek-v4-flash
 
-# AI API (https://docs.aiapi.network), create a key at https://aiapi.network/keys
+# AI API (https://docs.aiapi.network/api-reference/chat-completions), choose a model with tool support.
+# The demo limits each AI API call to 2,000 output tokens.
 # AIAPI_NETWORK_API_KEY=aiapi_...
 # AIAPI_NETWORK_MODEL=deepseek-v4.1-flash
 ```

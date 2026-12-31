@@ -62,8 +62,13 @@ func TestTrustedRouterGateway(t *testing.T) {
 	if gateway != want {
 		t.Fatalf("gateway for %s = %s %s, want TrustedRouter with its default model", gateway.system, gateway.endpoint, gateway.model)
 	}
-	testChat(t, gateway, "")
+	testChat(t, gateway, "", `{"cost_microdollars":1250,"total_cost_microdollars":1250}`)
 
+	t.Setenv("AIAPI_NETWORK_API_KEY", "aiapi-network-key")
+	t.Setenv("AIAPI_NETWORK_MODEL", "aiapi/custom")
+	if loadChatGateway() != gateway {
+		t.Fatal("configuring AI API should leave TrustedRouter's key, endpoint and model unchanged")
+	}
 	t.Setenv("TRUSTEDROUTER_MODEL", "z-ai/glm-5.3")
 	if g := loadChatGateway(); g.model != "z-ai/glm-5.3" {
 		t.Fatalf("model = %q, want TRUSTEDROUTER_MODEL", g.model)
@@ -83,11 +88,40 @@ func TestAIAPIGateway(t *testing.T) {
 	if gateway != want {
 		t.Fatalf("gateway for %s = %s %s, want AI API with its default model", gateway.system, gateway.endpoint, gateway.model)
 	}
-	testChat(t, gateway, "traceway devtesting-embedded")
+	testChat(t, gateway, "", `{"cost_usd":0.00125}`)
 
-	t.Setenv("TRUSTEDROUTER_API_KEY", "trustedrouter-key")
-	if g := loadChatGateway(); g.system != "trustedrouter" {
-		t.Fatalf("system = %q, want the gateways listed before AI API to keep priority", g.system)
+	t.Setenv("AIAPI_NETWORK_MODEL", "deepseek-v4-pro")
+	want.model = "deepseek-v4-pro"
+	if loadChatGateway() != want {
+		t.Fatal("AIAPI_NETWORK_MODEL should override only AI API's model")
+	}
+}
+
+func TestChatUsageCost(t *testing.T) {
+	for _, tt := range []struct {
+		system, usage string
+		want          float64
+		present       bool
+	}{
+		{"aiapi-network", `{"cost":0.01,"cost_usd":1}`, 0.01, true},
+		{"aiapi-network", `{"cost":0,"cost_usd":1}`, 0, true},
+		{"aiapi-network", `{"cost_usd":0}`, 0, true},
+		{"aiapi-network", `{}`, 0, false},
+		{"aiapi-network", `{"cost_usd":null}`, 0, false},
+		{"aiapi-network", `{"cost_usd":"unknown"}`, 0, false},
+		{"aiapi-network", `{"cost_usd":-1}`, 0, false},
+		{"openrouter", `{"cost_usd":1}`, 0, false},
+		{"openrouter", `{"cost":0.02,"cost_usd":"unknown"}`, 0.02, true},
+		{"trustedrouter", `{"total_cost_microdollars":0,"cost":1,"cost_usd":2}`, 0, true},
+		{"trustedrouter", `{"cost":0.03,"cost_usd":1}`, 0.03, true},
+	} {
+		var resp orResponse
+		if err := json.Unmarshal([]byte(tt.usage), &resp.Usage); err != nil {
+			t.Fatalf("%s usage %s: %v", tt.system, tt.usage, err)
+		}
+		if got, ok := resp.totalCost(tt.system); got != tt.want || ok != tt.present {
+			t.Errorf("%s usage %s: cost = (%g, %t), want (%g, %t)", tt.system, tt.usage, got, ok, tt.want, tt.present)
+		}
 	}
 }
 
@@ -111,7 +145,8 @@ func TestChatWithoutKey(t *testing.T) {
 	w := httptest.NewRecorder()
 	router.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/ai/chat", nil))
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "HOPSCOTCH_API_KEY") ||
-		!strings.Contains(w.Body.String(), "TRUSTEDROUTER_API_KEY") {
+		!strings.Contains(w.Body.String(), "TRUSTEDROUTER_API_KEY") ||
+		!strings.Contains(w.Body.String(), "AIAPI_NETWORK_API_KEY") {
 		t.Fatalf("missing key response = %d %s", w.Code, w.Body)
 	}
 }
@@ -129,10 +164,10 @@ func TestHopscotchChat(t *testing.T) {
 	if gateway != want {
 		t.Fatal("expected Hopscotch with its default model and test key")
 	}
-	testChat(t, gateway, "traceway devtesting-embedded")
+	testChat(t, gateway, "traceway devtesting-embedded", `{"cost":0.00125}`)
 }
 
-func testChat(t *testing.T, gateway chatGateway, wantTitle string) {
+func testChat(t *testing.T, gateway chatGateway, wantTitle, usage string) {
 	t.Helper()
 	model := gateway.model
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -146,12 +181,12 @@ func testChat(t *testing.T, gateway chatGateway, wantTitle string) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != model || len(req.Tools) == 0 {
 			t.Errorf("expected a chat request with the default model and tools, got model %q, err %v", req.Model, err)
 		}
-		usage := `{"cost":0.00125}`
-		if gateway.system == "trustedrouter" {
-			usage = `{"cost_microdollars":1250,"total_cost_microdollars":1250}`
-		}
+		wantMaxTokens := 0
 		if gateway.system == "aiapi-network" {
-			usage = `{"cost_usd":0.00125}`
+			wantMaxTokens = 2000
+		}
+		if req.MaxTokens != wantMaxTokens {
+			t.Errorf("%s max_tokens = %d, want %d", gateway.system, req.MaxTokens, wantMaxTokens)
 		}
 		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":`+usage+`}`)
 	}))

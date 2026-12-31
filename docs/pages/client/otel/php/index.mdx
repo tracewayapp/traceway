@@ -227,7 +227,7 @@ Every record written during a request then carries that request's trace id. Pass
 
 ## Background Tasks
 
-A job appears under **Tasks** when its span has kind `CONSUMER`. A root span with the default kind is dropped. `CleanupJob::run()` shows the shape:
+Set the span kind to `CONSUMER` to list a background job under **Tasks**. With the default kind, you can still find the span under **Traces**. Here’s how `CleanupJob::run()` starts its span.
 
 ```php
 $span = Globals::tracerProvider()->getTracer('app')

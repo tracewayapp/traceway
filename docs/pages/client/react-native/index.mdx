@@ -9,59 +9,52 @@ import SetupSkillBanner from "../../../components/SetupSkillBanner";
 
 <SetupSkillBanner note="It adds the Traceway React Native SDK and the symbol upload for release builds, and checks that data arrives." />
 
-Integrate Traceway into your React Native or Expo application with the [`@tracewayapp/react-native`](https://www.npmjs.com/package/@tracewayapp/react-native) package. Its JavaScript runs the telemetry pipeline of the [browser SDK](/client/js-sdk): exceptions, logs, taps and sessions leave as OTLP/HTTP logs, requests as OTLP spans, aggregates as OTLP metrics, and the SDK polls Traceway over [OpAMP](https://opentelemetry.io/docs/specs/opamp/) for its collection settings. Session replay is recorded by a native module, with the wireframe recorder of the [Android SDK](/client/android) and the [iOS SDK](/client/ios), and the dashboard plays it with its rrweb player.
+Use [`@tracewayapp/react-native`](https://www.npmjs.com/package/@tracewayapp/react-native) to see what happened before a JavaScript error in a React Native or Expo app. Open the error in Traceway to inspect recent taps, console logs and network requests. With the native module installed, you can also replay the screen as a wireframe.
 
-These pages describe `@tracewayapp/react-native` 2.3.0. If you use 2.1 or 2.2, keep your current setup. 2.3.0 preserves strict session opt-in boundaries and previous-user attribution across restarts, clears stale cached OpAMP settings on 401/403/404, and checks session expiry on shutdown.
-
-Version 2.1 introduced native replay and the OpenTelemetry pipeline. Versions 1.x and 2.0 used the legacy report endpoint and recorded no screen. The 1.x calls still work (see [Upgrading from 1.x](#upgrading-from-1x)). For remote settings, use Traceway Cloud or a self-hosted server that accepts React Native projects on its OTLP and OpAMP endpoints. On older servers the SDK uses local settings.
+This guide covers 2.3.x. Apps on 2.1 or 2.2 can keep their configuration. If you use 1.x or 2.0, see [Upgrading from 1.x](#upgrading-from-1x).
 
 ## Features
 
-- Uncaught JavaScript errors, unhandled promise rejections and render errors, with the breadcrumbs and the replay of the seconds before them
-- OpenTelemetry inside: every record is an OTLP log record, span or metric, with the names and attributes the Android and iOS SDKs use
-- A buffer on the device: console lines, requests, screens, taps and custom events are uploaded only when something goes wrong
-- Remote config over OpAMP: signal modes, sample rates, triggers and captures from the project's **Data Collection** page, or the same settings in the app with `collection`
-- Captures on demand, from the dashboard or from a recording trigger on the device
-- Wireframe session replay of the native views React Native renders to, with pictures of image views when the image policy allows them; never a screenshot
-- Taps that name the view: every tap is recorded with the selector, `testID`, text and label of the view that was touched
-- Sessions, with the attributes the app sets, and the screens the app reports with `recordNavigation`
-- Network requests as client spans, with W3C `traceparent` propagation to your backend
-- Metrics aggregated on the device: sessions, users, crashes, request durations, failures and sizes by host, and your own `metric()` and `count()`; they fill the project's **React Native Performance** dashboard
-- Source maps for release builds, resolved on the server
+- **Errors.** Capture uncaught exceptions, unhandled promise rejections and render errors. [Upload source maps](#crashes-and-symbolication) to see the original file and line in release builds.
+- **Sessions.** Call [`recordNavigation`](#naming-screens) to name screens. The native module records taps and [wireframe replays](#session-replay).
+- **Requests.** [Connect a request to its backend trace](#connect-requests-to-backend-traces) to follow it across services.
+- **Performance.** Open [React Native Performance](#app-performance-metrics) to check sessions, users, fatal JavaScript errors, request durations and failures.
+- **Collection.** By default, the SDK buffers recent activity on the device. Use [Data Collection](#remote-config) to change what it sends or [start a capture](#captures) for one user.
 
 ## Requirements
 
-- React Native 0.76 or later, on the new architecture or the old one.
-- Android: `minSdk` 24, as React Native itself. The native module depends on `com.tracewayapp:traceway` 2.1.0 from Maven Central.
-- iOS 15.1 or later, as React Native itself, built with Xcode 26.4 or later. The module's pod depends on the [Traceway iOS SDK](/client/ios) 2.1.0, a Swift package that `pod install` adds to the Pods project.
-- Expo: a [development build](https://docs.expo.dev/develop/development-builds/introduction/) (`npx expo run:android`, `npx expo run:ios` or EAS Build). Expo Go cannot load native modules: there the SDK sends its telemetry and records no screen.
-- Traceway Cloud, or a self-hosted Traceway server that accepts React Native projects on its OTLP and OpAMP endpoints.
+- React Native 0.76 or later, with either architecture.
+- Android with `minSdk` 24 or later. The recorder uses `com.tracewayapp:traceway` 2.1.0 from Maven Central.
+- iOS 15.1 or later with Xcode 26.4 or later. CocoaPods adds the [Traceway iOS SDK](/client/ios) as a Swift package starting at 2.1.0.
+- A React Native project on Traceway Cloud or a self-hosted server that accepts OTLP and OpAMP for React Native.
 
 ## Installation
 
 ```bash
 npm install @tracewayapp/react-native
+```
+
+**Expo** users can apply both native build settings by adding `"plugins": ["@tracewayapp/react-native"]` to the `expo` object in `app.json`. Keep any plugins you already use. Make a [development build](https://docs.expo.dev/develop/development-builds/introduction/) with `npx expo run:android`, `npx expo run:ios` or EAS Build. Expo Go can send JavaScript telemetry but cannot load the native recorder.
+
+**Bare React Native** links the module automatically. Leave `MainApplication` and `AppDelegate` unchanged. Follow the steps for each platform you build.
+
+On **iOS**, install the pods as dynamic frameworks to link the Swift package.
+
+```bash
 cd ios && USE_FRAMEWORKS=dynamic pod install
 ```
 
-The native module is found by autolinking: there is nothing to add to `MainApplication` or `AppDelegate`. It needs two build settings:
+On **Android**, exclude the duplicate metadata file in `android/app/build.gradle`.
 
-- **iOS**: pods built as dynamic frameworks, which is what `USE_FRAMEWORKS=dynamic` does. React Native links a Swift package, as the Traceway iOS SDK is, only then.
-- **Android**: one duplicate metadata file left out of the app, in `android/app/build.gradle`:
-
-  ```groovy
-  android {
-      packaging { resources { excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" } }
-  }
-  ```
-
-- **Expo**: add the package's config plugin, `"plugins": ["@tracewayapp/react-native"]` in `app.json`, which applies both settings.
-
-The package has native code, so rebuild the app after installing it. A binary built before the package was installed has no recorder; it sends all of its telemetry and records no screen.
+```groovy
+android {
+    packaging { resources { excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" } }
+}
+```
 
 ## Quick start
 
-Wrap your app in `TracewayProvider`, with your project's token from the project's **Connection** page. It starts the SDK before its children render and reports what they throw while rendering:
+Copy the project token from **Connection** and pass it to `TracewayProvider`. The provider starts the SDK before rendering its children and reports errors they throw during rendering.
 
 ```tsx
 import { TracewayProvider } from "@tracewayapp/react-native";
@@ -75,7 +68,7 @@ export default function App() {
 }
 ```
 
-Then tell the SDK which screen is shown, from whatever navigation library the app uses (see [Naming screens](#naming-screens)):
+Call [`recordNavigation` when the screen changes](#naming-screens). This example opens an order from the order list.
 
 ```ts
 import { recordNavigation } from "@tracewayapp/react-native";
@@ -83,10 +76,10 @@ import { recordNavigation } from "@tracewayapp/react-native";
 recordNavigation("/orders/42", "push", "/orders", "/orders/:id");
 ```
 
-- The data goes to Traceway Cloud (`https://cloud.tracewayapp.com`). For a self-hosted server, pass its URL too: `baseUrl="https://traceway.mycompany.com"`.
-- Outside React, `init({ token: "YOUR_TOKEN" })` does the same, with `baseUrl` next to the token for a self-hosted server.
-- With Expo, the token can come from an `EXPO_PUBLIC_` variable in an untracked `.env.local` file: `token={process.env.EXPO_PUBLIC_TRACEWAY_TOKEN}`.
-- A start that cannot work (no token, a URL that is none) logs one warning and leaves the SDK off. It never throws.
+- The SDK sends data to Traceway Cloud (`https://cloud.tracewayapp.com`) by default. For self-hosting, add `baseUrl="https://traceway.mycompany.com"`.
+- Outside React, call `init({ token: "YOUR_TOKEN" })`. Include `baseUrl` if you self-host.
+- In Expo, put `EXPO_PUBLIC_TRACEWAY_TOKEN` in an untracked `.env.local` and pass `token={process.env.EXPO_PUBLIC_TRACEWAY_TOKEN}`.
+- If the token is missing or the server URL is invalid, the SDK logs a warning and stays off.
 
 ## Manual capture
 
@@ -155,11 +148,11 @@ await checkout.run(() => api.pay(order)).finally(() => checkout.end());
 
 ## How it works
 
-The SDK is two halves in one package. JavaScript collects and sends the telemetry, with the pipeline of the [browser SDK](/client/js-sdk). Native code records the screen, with the wireframe recorder of the [Android](/client/android) and [iOS](/client/ios) SDKs. A small native module connects them.
+React Native shares the [browser SDK](/client/js-sdk)'s JavaScript code for sending logs, spans and metrics over OTLP. It polls Traceway for collection settings over [OpAMP](https://opentelemetry.io/docs/specs/opamp/).
 
-Telemetry and replay leave the device on separate paths: OTLP from JavaScript, rrweb segments from native code to `/api/recordings`. JavaScript never sees the recording, and native code never sees a log line. The session id ties them together: JavaScript names the session, the recorder stamps every segment with it, and an exception's clip carries the exception's id.
+The native [Android](/client/android) and [iOS](/client/ios) recorders upload replay segments separately to `/api/recordings`. Each segment carries the session ID from JavaScript. Clips triggered by an error also carry its exception ID so you can open the replay from the error.
 
-| Thing | Owner | Notes |
+| Data | Collected by | How it works |
 |---|---|---|
 | Exceptions, messages, logs | JavaScript | `ErrorUtils`, Hermes's promise-rejection tracker, render errors under `TracewayProvider`, `console.*`, and the capture calls |
 | Requests | JavaScript | One wrapper on `XMLHttpRequest`, which `fetch`, axios and the others are built on, so each request is seen once |
@@ -171,22 +164,15 @@ Telemetry and replay leave the device on separate paths: OTLP from JavaScript, r
 | Replay upload and budgets | Native | Segments, pictures, the per-session budget and the upload |
 | When to upload replay | JavaScript | It tells the recorder the mode and asks for a clip when a trigger fires |
 
-At start, in this order:
+At startup, the SDK checks for a saved session, resumes it if it's still active and installs the error, rejection, request and console handlers. It starts the native recorder if available, listens for taps and app state changes, and polls the server for updated settings.
 
-1. `TracewayProvider` (or `init`) starts the SDK before the app's components render. A start that cannot work logs one warning and leaves the SDK off; it never throws.
-2. It reads what earlier runs left through the native store: the installation's id, the last settings the server sent and the session. A session still inside its timeout goes on; one that ran out while the app was killed is ended first.
-3. It installs its hooks: the global error handler, the rejection tracker, the request and console wrappers. Each hands on to what was there before.
-4. It starts the native recorder, then tells it the session and the replay settings. Without the native module this step does nothing.
-5. It subscribes to taps and to the app going to the background, applies the cached settings and polls the server for current ones.
+By default, an exception triggers three actions.
 
-When the app throws:
+1. JavaScript sends the exception as an OTLP log record.
+2. The SDK uploads buffered breadcrumbs from the last 10 minutes.
+3. The native recorder uploads up to 30 seconds of replay with the exception ID. Open the issue to watch the clip.
 
-1. The exception becomes an OTLP log record and is sent at once.
-2. The built-in trigger fires, and JavaScript uploads the breadcrumbs it kept (up to the last 10 minutes).
-3. JavaScript asks the recorder for the last 30 seconds, with the exception's id. The recorder assembles the clip from the frames it holds and uploads it; the issue page plays it next to the error.
-4. A fatal error keeps that order: the clip is requested, the exception is sent, and only then is the error handed to React Native, which ends the app (after two seconds, whatever was sent). On Android the clip is written to disk first and uploaded at the next start if the process died.
-
-Nothing crosses the bridge per frame: JavaScript sends a handful of control calls, and native sends taps.
+For a fatal JavaScript error, the SDK waits up to two seconds for pending uploads before handing control back to React Native. An upload may be interrupted if the app exits. On Android the recorder saves the clip to disk so it can retry on the next launch.
 
 ## How collection works
 
@@ -465,9 +451,9 @@ A crash (a fatal JavaScript error) is reported whatever `ignoreErrors`, `beforeC
 
 ## Crashes and symbolication
 
-A fatal JavaScript error is reported before React Native ends the app, with its clip (see [Session replay](#session-replay)). Native crashes, a crash outside JavaScript, are not reported by this package, and neither are app hangs.
+When a fatal JavaScript error occurs, the SDK tries to send the error and its [replay clip](#session-replay) before the app exits. To report native crashes or app hangs, use the [Android](/client/android) or [iOS](/client/ios) SDK.
 
-A debug build gives readable stack traces as it is. A release build ships one minified bundle (`index.android.bundle`, `main.jsbundle`), so its stack frames point into that bundle instead of your source files. Traceway resolves a frame against an uploaded source map by the frame's file name: frames in `index.android.bundle` are looked up in an upload named `index.android.bundle.map`. Upload the map of every release build, keeping the file name the build produced.
+Debug builds already show readable stacks. Release builds point to a minified bundle. Upload the matching source map for every release and keep its original name. For example, Traceway looks up `index.android.bundle` in `index.android.bundle.map`.
 
 ### Get the upload token
 
@@ -576,7 +562,7 @@ The API has the names of the [browser](/client/js-sdk), [Android](/client/androi
 
 ## Upgrading from 1.x
 
-Nothing has to change for an app to keep working: the 1.x calls are still there. 2.0 had the 1.x API, so the same applies to it.
+The 1.x and 2.0 APIs still work. Version 2.1 added native replay and switched telemetry to OpenTelemetry. In 2.3, the SDK keeps sessions separate across consent changes and restarts, checks for expired sessions at shutdown and clears cached remote settings after a `401`, `403` or `404`. Version 2.3.1 also fixes JavaScriptCore stack traces containing `@` in a function name or bundle URL.
 
 | 1.x                                                                                   | 2.1                                                                                                                                                                                             |
 | ------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

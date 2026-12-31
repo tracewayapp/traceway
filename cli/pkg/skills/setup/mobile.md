@@ -31,7 +31,7 @@ See the [iOS guide](https://docs.tracewayapp.com/client/ios).
 
 ## React Native
 
-1. **Install.** Use React Native 0.76 or later and `npm install @tracewayapp/react-native`. Check the registry and version as described in Step 7. The package includes a native module.
+1. **Install.** Use React Native 0.76 or later. Check `npm view @tracewayapp/react-native dist-tags --json`. For a new app, run `npm install @tracewayapp/react-native` if `latest` matches the stable 2.x version on **Connection**. Otherwise, check `npm view @tracewayapp/react-native@2 version` and install the verified release explicitly, for example `npm install @tracewayapp/react-native@2.3.0`. If you can't verify a compatible release, follow Step 7.
 2. **Build.** With Expo, add `"plugins": ["@tracewayapp/react-native"]` to `app.json`. Use a development build (`npx expo run:android`, `npx expo run:ios` or EAS Build). Expo Go cannot load the recorder. Without Expo, run `cd ios && USE_FRAMEWORKS=dynamic pod install` (Xcode 26.4 or later). Add `android { packaging { resources { excludes += "META-INF/versions/9/OSGI-INF/MANIFEST.MF" } } }` to `android/app/build.gradle`.
 3. **Start.** Wrap the root component in `<TracewayProvider token={process.env.EXPO_PUBLIC_TRACEWAY_TOKEN}>` in `App.tsx` or Expo Router's root `_layout.tsx`. Add `baseUrl={process.env.EXPO_PUBLIC_TRACEWAY_URL}` only for self-hosting. Outside React, call `init({ token, baseUrl })`. The 1.x and 2.0 `connectionString` option is deprecated.
 4. **Check the token.** Expo inlines literal `process.env.EXPO_PUBLIC_…` references from env files at build time. Restart Metro after changes. In bare React Native, use the app's existing env loader, such as `Config.TRACEWAY_TOKEN` from `react-native-config`. A missing token leaves the SDK off and logs a warning.
@@ -51,4 +51,8 @@ Keep the server's original URL for upload tools running on the host. For the app
 
 For plain HTTP, restrict any exception to debug builds. On Android 9+ allow cleartext to the test host in a debug network security config. On iOS use `NSAppTransportSecurity` › `NSAllowsLocalNetworking` for local networking. HTTPS requires neither change. Tell the user when the app needs a different address from the upload tools.
 
-If the user asks to send logs, traces and metrics to another OTLP/HTTP receiver, see the platform guide's `telemetry` option. Errors, replay and Data Collection still use Traceway.
+## Exporting to another OpenTelemetry receiver
+
+On [Flutter](flutter.md), [Android](android.md) and [iOS](ios.md), use `telemetry` to send logs, request spans and metrics to another OTLP/HTTP receiver. Keep the Traceway token if the app still needs Traceway for errors, sessions, replay and Data Collection.
+
+The React Native SDK sends telemetry only to Traceway.

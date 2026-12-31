@@ -239,7 +239,7 @@ That includes framework output, such as Spring and Tomcat startup lines. Tomcat 
 Map<String, Object> loadUser(String id) { ... }
 ```
 
-A cron job or queue consumer appears under **Tasks** when its span has kind `CONSUMER`. A root span with the default kind is dropped.
+Set the span kind to `CONSUMER` to list a cron job or queue consumer under **Tasks**. With the default kind, you can still find the span under **Traces**.
 
 ```java
 @WithSpan(value = "cleanup-expired-sessions", kind = SpanKind.CONSUMER, inheritContext = false)

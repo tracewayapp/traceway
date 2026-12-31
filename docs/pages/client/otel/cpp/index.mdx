@@ -480,7 +480,7 @@ If you already log with spdlog, Boost.Log, glog or log4cxx, the [opentelemetry-c
 
 ## Background Tasks
 
-A job appears under **Tasks** when its span has kind `CONSUMER`. A root span with the default kind is dropped.
+Set the span kind to `CONSUMER` to list a background job under **Tasks**. With the default kind, you can still find the span under **Traces**.
 
 ```cpp
 trace_api::StartSpanOptions options;

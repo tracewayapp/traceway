@@ -5,31 +5,32 @@ description: "See how Traceway interprets OTLP spans as endpoints, tasks and oth
 
 # Traces
 
-Traceway ingests OpenTelemetry spans via the OTLP/HTTP protocol and maps them to its own data model.
+Send spans to an **OpenTelemetry** project over OTLP/HTTP. Open **Traces** to search for a span or follow a request across services.
 
 ## Span Mapping
 
 Traceway stores each accepted span. It also checks the span's kind, attributes and parentage to identify requests, tasks and model calls. For example, a queue consumer can be a child of the producer and still appear under **Tasks**.
 
-**The rules below are checked in order, and the first match wins.**
+For backend projects, the first matching row determines how the span appears outside **Traces**. Browser and mobile projects store spans and report exceptions without creating endpoints, tasks or AI traces.
 
 | # | Condition | Traceway Concept |
 |---|-----------|-----------------|
-| 1 | `INTERNAL` with an `exception.type`, `exception.message` or `exception.stacktrace` attribute | **Issue** and **Span** |
+| 1 | `INTERNAL` with a nonempty `exception.type`, `exception.message` or `exception.stacktrace` span attribute | **Issue** and **Span** |
 | 2 | HTTP SERVER span at a service entry point, or a root HTTP INTERNAL span | **Endpoint** |
 | 3 | `SpanKind = CONSUMER` (queue / messenger workers) | **Task** |
-| 4 | Root `INTERNAL` span with a `console.command` attribute (artisan commands, console runners) | **Task** |
+| 4 | Root `INTERNAL` span with a nonempty `console.command` attribute (such as an Artisan command) | **Task** |
 | 5 | OpenInference span of kind `LLM`, or a span with `gen_ai.*` attributes and no OpenInference kind | **AI Trace** |
 | 6 | Any remaining span, root or child | **Span** |
-| - | Event named `"exception"` on any span | **Issue** (attributed to the owning entity) |
 
-Order matters most for `gen_ai.*`, which is checked last. A `CONSUMER` span carrying `gen_ai.*` becomes a Task, and a request span carrying `gen_ai.*` becomes an Endpoint. Neither shows up on AI Traces. Put every model call on its own child span so rule 5 is the one that matches it.
+Give each model call its own span. An HTTP request or a `CONSUMER` span with `gen_ai.*` attributes still counts as a request or a task, so the model call won't appear separately in **AI Traces**.
 
 > A job started with the default `INTERNAL` kind appears in **Traces**. Use `SpanKind.CONSUMER` for a queue worker or set `console.command` on a root INTERNAL command span to also list it under **Tasks**.
 
 "HTTP attributes" means at least one of `http.request.method`, `http.method`, `http.route` or `url.path`. Nothing else counts, so a span carrying only `url.full`, `http.target` or `server.address` is not treated as an HTTP entry point.
 
-Rule 1 exists because browser SDKs stamp page context like `url.path` onto their error spans, and those must become Issues rather than endpoints. It applies to `exception.*` set as span **attributes**, not to a recorded `exception` **event**, and it suppresses every promotion, so an `INTERNAL` span with both `exception.*` and `gen_ai.*` attributes yields an Issue and no AI Trace. To record an error on a span you also want promoted, use `recordException` (which writes an event) instead of setting the attributes yourself.
+Traceway records an **Issue** for each `exception` event, regardless of the span kind. If there are no such events, it checks the three exception attributes in rule 1.
+
+Use `recordException` to record an event on an `INTERNAL` span that should also appear under **AI Traces**, **Tasks** or **Endpoints**. Setting the exception attributes directly on that span triggers rule 1 and prevents the other matches.
 
 Child spans that carry `db.query.text` (or the legacy `db.statement`) are displayed under the query text instead of the span name, so a database waterfall reads as the statements that ran rather than a column of identical `pg.query` rows.
 
@@ -48,7 +49,7 @@ These resource-level attributes are extracted and applied to all spans in the re
 
 ## HTTP Semantic Conventions
 
-For root SERVER spans with HTTP attributes, Traceway extracts the following:
+For spans that qualify as HTTP endpoints, Traceway reads these attributes.
 
 | OTel Attribute | Fallback | Traceway Field |
 |---------------|----------|----------------|

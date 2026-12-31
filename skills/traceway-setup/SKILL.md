@@ -185,34 +185,29 @@ The same shape in every language:
 3. Set `service.name` (becomes the Server Name in Traceway) and `service.version` (enables release comparison) on the resource.
 4. Verify endpoint grouping before anything else.
 
-### Three rules that are not negotiable
+### Three checks for backend instrumentation
 
-1. **Endpoints MUST arrive parametrized.** `http.route` must be the route pattern (`/api/users/:id`), never the concrete URL. Traceway uses the value as-is, but only when it starts with `/`: a route *name* like `app_user_show` is discarded exactly like a missing value. With no usable route it falls back to `url.path`, and the Endpoints page explodes into one row per unique URL.
-2. **Background work MUST use `SpanKind.CONSUMER`.** A root span with the default `INTERNAL` kind and no HTTP attributes is silently dropped (exceptions recorded on it still reach Issues, but the task run itself is lost).
-3. **The exporter MUST use an OpenTelemetry project's token.** If OTLP arrives with a browser or mobile project's token (framework React, Svelte, Vue.js, jQuery, Flutter, Android, iOS, or React Native), Traceway keeps the Issues and stores the spans as plain spans, but creates no endpoint, task, or AI trace from them. The symptom is "errors appear but the Endpoints page is empty", and the cause is almost always two projects whose tokens got swapped.
+1. **Set `http.route` to the route pattern**, such as `/api/users/:id`. Traceway ignores route names like `app_user_show` that lack a leading slash. Falling back to `url.path` can create a separate endpoint for every user ID.
+2. **Use `SpanKind.CONSUMER` for background jobs.** A plain `INTERNAL` span is visible in **Traces**. The consumer kind also lists the run under **Tasks**.
+3. **Use an OpenTelemetry project's token.** Browser and mobile projects store spans and exceptions without creating endpoints, tasks or AI traces. Check the token if server errors appear without their requests.
 
 ### How Traceway classifies spans
 
-The rules are evaluated in this order and the first match wins.
+Traceway stores each accepted span. In a backend project the first matching rule determines which other page lists the work.
 
-| # | Span | Condition | Becomes |
-|---|---|---|---|
-| 1 | Any span | `SpanKind = INTERNAL` **and** carries `exception.*` attributes | **Issue.** Never promoted, even with HTTP or `gen_ai.*` attributes present. A child span keeps its ordinary Span row, a root span gets only the Issue |
-| 2 | Root span, or a span whose parent is not in the same export batch | `SpanKind = SERVER` or `INTERNAL` with HTTP attributes | **Endpoint** |
-| 3 | Any span | `SpanKind = CONSUMER` | **Task** |
-| 4 | Root span | `SpanKind = INTERNAL` with a `console.command` attribute | **Task** (CLI command) |
-| 5 | Any span | OpenInference kind `LLM`, or any `gen_ai.*` attribute without an OpenInference kind | **AI Trace** |
-| 6 | Non-root span | Has a parent span id | **Span** (child) |
-| 7 | Root span | Nothing above matched | **Dropped** (exceptions recorded on it still become Issues, unlinked) |
+| Span | Also appears under |
+|---|---|
+| `INTERNAL` with a nonempty `exception.type`, `exception.message` or `exception.stacktrace` span attribute | **Issues** only |
+| HTTP `SERVER` span at a service entry point, or a root `INTERNAL` span with HTTP attributes | **Endpoints** |
+| `CONSUMER`, including a child span | **Tasks** |
+| Root `INTERNAL` span with a nonempty `console.command` attribute | **Tasks** |
+| OpenInference kind `LLM`, or any `gen_ai.*` attribute if the OpenInference kind is absent or empty | **AI Traces** |
 
-Because the order is fixed, a `CONSUMER` span carrying `gen_ai.*` is a Task, and a `SERVER` request span carrying `gen_ai.*` is an Endpoint. Put the model call on its own child span (Step 6).
+A nested HTTP `SERVER` span under a local HTTP server span usually represents the same request. A missing or remote parent can make it a separate endpoint. A 404 without a matched route, or with a catch-all like `/` or `/*`, is grouped under `UNMATCHED`.
 
-Two more rules that do not depend on span kind:
+Record exceptions as `exception` events on any span. This creates an **Issue** without changing how the span is classified. Give each model call its own child span so it appears in **AI Traces** even when the parent is a request or task.
 
-- An `exception` event, or `exception.*` attributes, on any span produces an **Issue**, whatever the span itself became.
-- An endpoint that returns **404** with no real route matched (`http.route` missing, or a catch-all like `/`, `/*`) is renamed to the literal endpoint `UNMATCHED`, so bot scans and typo'd URLs collapse into one row. A concrete matched route returning 404 keeps its own name.
-
-For the exact rules, endpoint naming, metric conversion, and the remaining quirks, read `data-model.md` in this skill directory. It is the authoritative reference.
+See [data-model.md](data-model.md) for the full rules, endpoint naming and metric conversion.
 
 ### Exporter configuration
 
@@ -442,12 +437,9 @@ There is no separate Traceway Go SDK. It was retired, and Go instruments with `o
 
 ## Step 5: Background Tasks (Boundaries and Labeling)
 
-If "Analyze the Architecture" found background work, instrument it as Tasks. The rules:
-
-- **Boundary: one Task = one execution of a unit of background work.** A whole cron job run is one task. One queue message or job is one task. One CLI command invocation is one task. Per-item work inside a run (each email in a batch, each row in an import) is a child span of the task span, never a separate `CONSUMER` span.
-- **Do not double-wrap.** If a library's auto-instrumentation already emits `CONSUMER` spans (Kafka, RabbitMQ, Symfony Messenger consumers), wrapping them again creates duplicate Task entries.
-- **Labeling: the span name IS the task name and the grouping key.** Use a stable identifier like `cleanup-expired-sessions` or `process-email-queue`. Never embed job IDs, timestamps, or user IDs in the name; each unique name becomes a separate task group. Dynamic context (job ID, batch size) belongs in span attributes, where it shows on the task detail page without affecting grouping.
-- **The kind must be `CONSUMER`.** A root span with the default `SpanKind.INTERNAL` is dropped silently; this is the most common reason "my cron job doesn't show up". CLI commands may alternatively be root `INTERNAL` spans with a `console.command` attribute (Laravel/Symfony console instrumentation does this).
+- **Use one `CONSUMER` span per run.** One cron invocation or one queue message is a task. Record individual emails or rows in a batch as child spans. For a CLI command, a root `INTERNAL` span with `console.command` also works.
+- **Check the queue library first.** If it already emits a `CONSUMER` span, wrapping it in another creates duplicate tasks.
+- **Use a stable span name.** Traceway groups tasks by name. Use `cleanup-expired-sessions` or `process-email-queue` and put job IDs, timestamps and batch sizes in attributes.
 
 ```typescript
 import { trace, SpanKind, SpanStatusCode } from "@opentelemetry/api";
@@ -528,7 +520,7 @@ For the Next.js **browser** build, `@tracewayapp/bundler-plugin` currently has a
 
 ### Mobile
 
-Read [mobile.md](mobile.md) when the app is Flutter, Android, iOS or React Native: the SDK to install and how to start it on each platform, testing against a local or plain-HTTP server, and sending telemetry to another OpenTelemetry provider.
+Read [mobile.md](mobile.md) for Flutter, Android, iOS or React Native installation, startup and local testing. Flutter, Android and iOS also support sending logs, spans and metrics to another OpenTelemetry receiver.
 
 ## Step 8: Deployment and Server Metrics
 
@@ -588,8 +580,8 @@ When the CLI applied the plan, the local env files hold real values, so run loca
    - Open the error's session on `/sessions`: it has the log lines, request spans and a replay clip. A healthy session has metadata and no replay upload.
 3. **Each mobile project**
    - Trigger the platform's safe test error or crash flow and confirm it appears only in the matching mobile project. A crash (Android, iOS) is sent on the next launch, and iOS crash tests must run without the debugger attached.
-   - Open its session on `/sessions`: the error has its breadcrumbs, and with `screenCapture` on, a wireframe replay clip.
-   - Use the app for a minute, send it to the background, then open the **Flutter Performance** (Flutter), **Mobile Performance** (Android, iOS) or **React Native Performance** (React Native) dashboard: app start and screen times arrive (React Native: sessions and request durations).
+   - Open the session on `/sessions` and check the breadcrumbs. With replay enabled (`sessionRecording` on React Native, `screenCapture` on the other platforms), look for the clip leading up to the error.
+   - Use the app for a minute and send it to the background. Check app start and screen times on **Flutter Performance** or **Mobile Performance** (Android and iOS). For React Native, make a request and check sessions and request durations on **React Native Performance**.
    - For obfuscated Flutter, minified Android, or Release iOS builds, confirm the matching symbols, R8 mapping, or dSYM resolves the production stack.
    - Optional: a temporary Data Collection rule takes effect when the app next polls (at start, on return to the foreground, every 5 minutes); remove the test rule afterwards.
 4. **Credential and topology audit**

@@ -2,14 +2,18 @@
 
 ## Sessions (`/sessions`)
 
-Only in the sidebar of browser, Flutter, iOS, Android and React Native projects (backend projects have none). A session represents one visit; it can exist without a replay recording. Available breadcrumbs, requests, errors and replay explain individual experiences, while RUM metrics describe the population (see [rum.md](rum.md)).
+Open **Sessions** in a browser or mobile project. A session connects errors, requests, events and any available replay for one visit. A session without a recording can still have a useful timeline.
 
-- With the 1.x browser SDK, sessions are recorded only when `recordAllSessions: true` is set. Without it, only a short clip from just before each exception is kept, shown on the issue page. The 2.x SDK reports every session unless `sessions: false` is set, but keeps its replay and breadcrumbs on the device by default and uploads them around errors and captures, or for the whole session with `recordAllSessions: true` or a remote SDK config rule (`data-collection.md`).
-- The Flutter SDK 2.x reports sessions the same way (`sessions: false` drops only the session records), with breadcrumbs buffered until an error, a trigger or a capture, and replay as a wireframe of the widget tree on every platform, or as an MP4 video on Android, iOS and macOS when the app adds the `traceway_video` package (`screenCaptureMode`, or `replay.captureMode` in a rule; one session is all one or the other): a clip before each exception, or consecutive segments while a capture or rule streams replay. Video is Flutter only.
-- The iOS and Android SDKs 2.x report sessions the same way; their replay is always a wireframe of the view hierarchy (iOS) or of the views and Jetpack Compose screens (Android), recorded as rrweb and played by the same player as a browser session. The React Native SDK (2.1.0 or later) reports sessions from JavaScript and records replay with those same two native recorders, so a React Native session's replay is the wireframe of the native views the app renders to; without its native module (Expo Go) a session has no replay. In every app wireframe (Flutter too) pictures appear only when `replay.images` and the app's `replayImages` allow them, masked content is blurred or blanked, and the soft keyboard is a neutral "Keyboard" box whose keys are never recorded.
+- **Browser.** SDK 2.x reports sessions by default and buffers replay and breadcrumbs until an error, trigger or capture requests them. Set `recordAllSessions: true` or use a [Data Collection rule](data-collection.md) to stream whole sessions. With 1.x, only `recordAllSessions: true` creates session records. Otherwise, check the issue for an exception clip.
+- **Flutter.** SDK 2.x records the widget tree as a wireframe. On Android, iOS or macOS the `traceway_video` add-on can record MP4 clips when a hardware encoder is available. Set `screenCaptureMode` in the app or `replay.captureMode` in a rule. Each session uses one format.
+- **iOS and Android.** SDK 2.x records wireframes of native views and Jetpack Compose screens. The dashboard plays these with rrweb.
+- **React Native.** SDK 2.1.0 or later reports sessions from JavaScript and uses the Android and iOS recorders for replay. Expo Go lacks the native module. Use a development build to record replay.
+
+In wireframes, the soft keyboard appears as a neutral box. The app's `replayImages` option limits which images a `replay.images` rule can include. Use a privacy mask to hide sensitive content.
+
 - A crash, an `AppHang`, or an ANR or native crash reported at the next start carries the session it happened in, so it is listed under that session's **Exceptions in this session**.
-- A session ends after 15 minutes of inactivity, at 60 minutes in total, or when the page unloads. The server does not rely on the closing message arriving: it ends the session at the last activity it saw.
-- **Attributes**: the SDK stamps `url`, `path`, `referrer`, `userAgent`, `language`, `platform`, `viewport`, `screen` and `timezone`. The server adds `client.ip`. The app adds its own with `setAttribute` / `setAttributes` (for example `user.id`, the key captures and rules target, and `tenant`).
+- The default limits are 15 minutes without activity and 60 minutes in total. The browser SDK can continue a session across page loads in the same tab. If a closing event never arrives, the server can infer the end from the last recorded activity.
+- **Browser attributes** include `url`, `path`, `referrer`, `userAgent`, `language`, `platform`, `viewport`, `screen` and `timezone`. The server adds `client.ip`. The app adds its own with `setAttribute` / `setAttributes` (for example `user.id`, the key captures and rules target, and `tenant`).
 - **The list**: search a session id, IP or attribute value. Attribute filters use **is** (case sensitive), **is not**, **contains** or **doesn't contain** (case insensitive), and all filters must match. Columns: session, attributes (click one to filter), started, duration, version. Filters are kept in the URL.
 - **A session**: started, duration, app version, attributes, the replay player (rrweb for web and for the app wireframes, whose header shows the platform icon and "Wireframe replay"; video for Flutter's screen recording, headed "Flutter Screen Recording") with speed and fullscreen, **Logs** and **Actions** tabs synced to the replay (in Flutter, iOS and Android projects a tap row reads like `Tap MaterialButton#pay “Pay now” on /CheckoutActivity`: the recorded selector, the text or label it shows and the screen; their recording-reason tags write click steps as `tap(…)`), and **Exceptions in this session**, each linking to its issue.
 - From an issue, **View full session** opens the session the exception happened in. Distribution widgets can also open **Slow sessions** from retained exemplars. Recording-reason filters find trigger-selected journeys, with historical trigger names/sequences retained after rules change. Captures target a device, user or session and show delivery/application/data status; a saved capture does not prove data arrived.
@@ -18,11 +22,11 @@ Replay itself is dashboard only. Read: `traceway sessions list` (MCP `list_sessi
 
 ## AI traces (`/ai-traces`)
 
-Hidden for browser and mobile projects. One record per LLM call, from an OpenInference span of kind `LLM` or an OpenTelemetry span with `gen_ai.*` attributes and no OpenInference kind, whether it is a root span or a child of a request or job (a span that is already an endpoint or task stays one, so model calls belong on their own child spans).
+**AI Traces** is available in backend projects. Traceway counts one call per OpenInference `LLM` span, or per span with `gen_ai.*` attributes and no OpenInference kind. Give each model call its own span. Endpoint and task classification runs first.
 
-Each call records: model, provider, duration, input, output, cached, reasoning and total tokens, input, output and total cost, finish reason, operation, user id, tool calls, server, version, attributes, its spans and the full conversation (prompt and completion, rendered as a chat).
+Calls show duration and any reported model, provider, operation, finish reason, user ID, token counts, costs, attributes and tool calls. Traceway uses the reported total cost or sums the input and output costs. A zero can mean pricing data is missing. The chat view requires captured prompts and completions.
 
-Three pages, under **AI Traces** in the sidebar:
+Choose a page under **AI Traces** in the sidebar.
 
 | Page | What it shows |
 |---|---|
@@ -30,9 +34,11 @@ Three pages, under **AI Traces** in the sidebar:
 | **Conversations** | Calls grouped into conversations: user, turns, tools, models, tokens, cost, last seen. Conversations above the 95th percentile of cost or turns are highlighted. Filter by flagged only, model or tool, and search conversation ids, users, models, tools and flagged terms. A **Flagged terms** button edits the project's terms in place. A conversation opens a chat timeline with tool calls inline, per-turn cost, and a Raw JSON view. |
 | **Users** | Searchable. Per user: conversations, calls, median turns, average cost per conversation, total cost, flagged conversations, last seen |
 
-A call's conversation id is `gen_ai.conversation.id`, else `session.id`, else the trace id, so one agent run inside a request still groups its calls.
+Set `trace.name` to group calls by feature (the span name is the fallback). Set `user.id` to a stable customer ID for **Users**.
 
-**Flagged content**: at ingest, prompts and completions are matched (whole word, case insensitive) against the language packs and custom terms chosen in the project settings **AI** tab. Packs: English (default), German, Spanish, French, Italian, Portuguese, Serbian. Custom terms: up to 200, one per line. Changes apply to calls ingested afterwards. Flagged calls carry the matched terms, and the **AI Flagged Content** alert rule can notify on them.
+For **Conversations**, Traceway uses the first nonempty value from `gen_ai.conversation.id` on the span, `session.id` on the span, `session.id` on the resource, then the trace ID as a UUID. A single trace can include several model calls. Give each chat a distinct conversation ID shared across its requests. The timeline lists up to 1,000 turns and loads messages for the first 200.
+
+With project write access, use **AI Traces > Conversations > Flagged terms**. Owners and admins can also open **Project Settings > AI**. English is enabled by default. Other packs cover German, Spanish, French, Italian, Portuguese and Serbian. Add up to 200 custom terms, one per line. Matching is case-insensitive and uses word boundaries. Only newly received calls are checked. **AI Flagged Content** can alert on matches.
 
 Cost alerts: **AI Trace Cost** for one expensive call, **AI Conversation Cost** for a conversation that gets expensive over 24 hours (`alerts.md`).
 

@@ -23,17 +23,21 @@ Distribution queries support p50/p75/p90/p95/p99 and `good_ratio`; point metrics
 
 ## Dashboards (`/dashboards`)
 
-A dashboard is a set of metric widgets that belongs to the **organization**, not to one project. It is applied to any number of projects, and each project lists its dashboards under **Metrics** in the sidebar. An edit made in one project is live in all of them.
+Open **Metrics** in the project sidebar to see the dashboards applied to that project. A dashboard belongs to the organization. Editing it updates every project that uses it.
 
 The **⋮** menu next to the dashboard's name: **Rename Dashboard** (names are unique in the organization), **Move Up** and **Move Down** (its place in this project's sidebar), **Edit as JSON**, **Export JSON**, **Share Dashboard**, **Apply to Projects**, **Remove from this Project** (it stays elsewhere), **Delete Dashboard** (everywhere, permanently).
 
-**Adding**: ⌘K (Ctrl K) or **Add or find dashboards...** opens one search over the dashboards of every organization the user belongs to (selecting one applies it here, or copies it in from another organization), the template marketplace (selecting one installs a copy) and every metric name seen in the organization (selecting one opens the widget editor prefilled). An empty project shows **Browse Dashboards & Templates**.
+Press ⌘K (Ctrl K) or select **Add or find dashboards...** to apply an existing dashboard, copy one from another organization, install a template or create a widget from a metric. An empty project offers **Browse Dashboards & Templates** or a button to add its default client dashboard.
 
 **Templates**:
 
 | Template | Metrics it expects |
 |---|---|
-| OTelemetry Server Agent | Host CPU, memory, disk and network from the Traceway OTel Agent |
+| OTelemetry Server Agent | Host CPU, memory, disk and network from the Traceway OTel Agent. Default for OpenTelemetry projects. |
+| Web Performance | Web Vitals, routes, requests and user impact. Default for browser projects. |
+| Flutter Performance | Startup, screen display, frames, hangs, errors, sessions and requests from Flutter. |
+| Mobile Performance | The Android and iOS SDKs also report ANRs and out-of-memory kills. |
+| React Native Performance | Sessions, users, users affected, crashes and requests. The React Native SDK doesn't report startup, screen, frame, hang or memory metrics. |
 | Go Application | Go runtime and process metrics |
 | Traceway ClickHouse | `traceway.ch.*` from a monitored Traceway instance |
 | Traceway DuckDB | `traceway.duckdb.*` from a monitored Traceway instance |
@@ -54,7 +58,9 @@ The **⋮** menu next to the dashboard's name: **Rename Dashboard** (names are u
 
 **PromQL**: a widget source can be a PromQL query instead of a metric and an aggregation, for ratios, sums across metrics and percentiles of distributions in one expression. Each project also answers the Prometheus HTTP API at `/api/prometheus/<project id>`, so Grafana can add it as a Prometheus data source with a read-only token as the Basic auth password. Docs: https://docs.tracewayapp.com/learn/promql
 
-Editing dashboards and widgets needs an organization role above `readonly`. Starring, dashboard order and home page layout follow the effective project role. Browser projects receive Web Performance on creation, Flutter projects Flutter Performance, and Android and iOS projects Mobile Performance (the `app.*` metrics of the Flutter, Android and iOS SDKs 2.x; its "Hangs and ANRs" and "Crashes and Out of Memory" charts add the `app.anr` and `app.oom` counts that only Android and iOS send); React Native projects receive React Native Performance (sessions, also by OS; users and users affected; crashes, also by release; request duration, also by release, OS, host and country; failed requests), since the React Native SDK sends `app.session`, `app.user`, `app.user.affected`, `app.crash` and the `app.request.*` metrics, and none of the start, screen, frame, hang and memory metrics, which the native SDKs' own clients measure. Client dashboards filter by release, OS and country (when configured), rather than server instance. Slow sessions opens retained distribution exemplars, which may have element attribution and session links.
+Editing a dashboard or widget requires an organization role above `readonly`. Applying a dashboard also requires write access to the project. Stars, dashboard order and home page layout follow the effective project role.
+
+Browser and mobile projects start with their platform's performance dashboard. Filter by release, OS and country (when available). **Slow sessions** opens examples of individual measurements, which may include the element involved and a session link.
 
 ## Sharing and embedding a dashboard
 
@@ -67,7 +73,12 @@ To embed KPIs in a customer admin panel, use the following flow.
 1. After authorizing the viewer, the host backend calls `POST /api/dashboards/{numericDashboardId}/embed-token?projectId={projectUuid}`. The share dialog shows the endpoint. The dashboard must be applied to that project. Use a server-side personal access token whose owner can write to the project. A **Read only** token (`twp_`) is enough, since a link changes nothing: it needs no **Allow agent writes** and can be created without an expiry.
 2. Choose the dashboard, project and filters on the server. For account-specific KPIs tagged with `account_id`, send a body such as `{"tagFilters":{"account_id":"acme"}}` using the signed-in viewer's authorized account. These filters apply to every widget source and override a saved filter on the same key; at most 20, and an empty tag or value is refused. With no range specified, each link shows the last 42 hours. Set `timeframe=30m`, `timeframe=42h` or `timeframe=7d` on the token request to choose the reporting window (positive whole minutes, hours or days, up to 731 days). For a fixed range, omit `timeframe` and send both `from` and `to` as RFC 3339 timestamps.
 3. The **201** response contains `embedPath`, `expiresInSeconds`, `expiresAt`, `token` (the signed JWT) and `dashboardUuid` (stable per dashboard and project); the last two are already part of `embedPath`. Resolve `embedPath` against the browser-facing Traceway origin and send that URL and `expiresInSeconds` to the client with `Cache-Control: no-store`. Set the iframe's `src` to the complete URL, including its `#token=` fragment. Keep the personal access token on the backend.
-4. Backend-issued links default to a five-minute lifetime and a window fixed at issuance. For a custom expiry supply either `expiresInDays` (whole days, 1 to 90) or `expiresAt` (future RFC 3339 timestamp, at most 90 days away) in the POST body. Relative timeframes on these links follow each viewer’s open time. Explicit timestamps stay fixed. To keep the panel visible, authorize the viewer again and assign a fresh URL to the same iframe shortly before the link expires; the dashboard is replaced in place. Traceway verifies the JWT on each read without storing an embed session. A single link cannot be revoked; removing the dashboard from the project stops every link for that project. The page receives widget titles and display settings only, never the filters saved on a widget, and reads are limited per client address (60 opens and 600 widget reads a minute, then 429 with `Retry-After`).
+4. By default, the link expires after five minutes and the time range is fixed at issuance. For a custom expiry, supply either `expiresInDays` (1–90 whole days) or `expiresAt` (a future RFC 3339 timestamp within 90 days). With a custom expiry, a relative range is calculated when each viewer opens the link. Explicit timestamps stay fixed.
+5. Before expiry, authorize the viewer again and set the same iframe’s `src` to a fresh URL. The dashboard updates in place.
+
+Traceway checks the JWT on each read and stores no embed session. You can’t revoke a single link. Removing the dashboard from the project stops all links for that dashboard and project. The viewer receives display settings and data. Saved filters stay on the server.
+
+Each client address can open 60 dashboards and read 600 widgets per minute. Excess requests return 429 with `Retry-After`.
 
 The page is dark by default. Add `&theme=light` or `&theme=dark` to the token request to receive a themed iframe URL. You can also set the theme directly in the iframe URL before its `#token=` fragment. Issuance answers 403 for a read-only token, a switched-off **Allow agent writes** or a token owner without write access to the project, 404 when the dashboard is not applied to the project, and 422 with a message for half a range, a reversed range, an expiry over 90 days or an empty filter.
 

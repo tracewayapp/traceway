@@ -131,8 +131,8 @@ The rule behind the last two rows: **on a backend project, a span without an Ope
 
 Two more things that fail without an error:
 
-- **Numbers must be numbers.** Token counts are integer attributes and costs are doubles. A count sent as the string `"152"` is stored as 0.
-- **The span kind is `CLIENT`**, as the spec says. Not `INTERNAL`: an `INTERNAL` span with `exception.*` attributes is never promoted, so a failed call would lose its AI Trace. And not the request's `SERVER` span or a job's `CONSUMER` span: those are an Endpoint and a Task, and `gen_ai.*` attributes on them are ignored for AI Traces. The model call is always a span of its own.
+- **Use numeric attributes.** Send token counts as integers and costs as numbers in USD. A string such as `"152"` doesn't count as token usage.
+- **Use `CLIENT` for the model call.** A request or job span can already be classified as an endpoint or task. An `INTERNAL` span with `exception.*` attributes is excluded from AI Traces.
 
 ## The span, attribute by attribute
 
@@ -454,15 +454,15 @@ curl -s -o /dev/null -w '%{http_code}\n' -X POST "$TRACEWAY_URL/api/otel/v1/trac
 
 ### In Traceway
 
-Set the time picker to the last 15 minutes. The lists are dashboard pages; with the `traceway` CLI logged in, `traceway ai-traces show <id> --recorded-at <timestamp> --output json` retrieves the call and captured conversation. Use the AI Trace UUID and the RFC 3339 timestamp from the detail URL’s `t` parameter.
+Select a time range that includes the test, such as the last 30 minutes. Use the dashboard for the lists. For an individual call, with the `traceway` CLI logged in, `traceway ai-traces show <id> --recorded-at <timestamp> --output json` retrieves the call and captured conversation. Use the AI Trace UUID and the RFC 3339 timestamp from the detail URL’s `t` parameter.
 
 | Check | Expected | When it is wrong |
 |---|---|---|
-| `/ai-traces`, Traces page | One row per feature name, with call counts matching the model spans exported | Nothing at all: no span carries a `gen_ai.*` attribute, the attributes sit on the route or job span, or the token belongs to a browser project. Rows named `chat <model>`: `trace.name` is missing. Rows named `execute_tool ...` or `invoke_agent ...`: those spans carry `gen_ai.*`. |
-| Open a feature, then one call | Model, provider, token counts, cost, finish reason | Tokens 0: sent as strings, or a stream ended before usage arrived. Cost 0.00: no cost attributes or a model missing from the price map. Cached or reasoning tokens 0: only the spec names were sent. |
-| The call's Conversation card | A chat view with the messages and any tool calls | No card: content capture is off, or the instrumentation omitted the message attributes. Raw JSON instead of a chat: the prompt is not `{"messages":[...]}` or the completion is not the provider's response shape. |
+| **AI Traces > Traces** (`/ai-traces`) | One row per feature name, with call counts matching the exported model spans | Check the backend project, time range and export. Verify that `gen_ai.*` or `openinference.span.kind=LLM` appears on the model span. For rows named `chat <model>`, check `trace.name`. For extra tool or agent rows, check for stray `gen_ai.*` attributes. |
+| Open a feature, then one call | Model, provider, token counts, cost and finish reason | Check integer usage attributes and the final streaming chunk. For zero cost, check the price map and numeric cost attributes. Verify that the provider reported cached and reasoning tokens before checking their attribute names. |
+| The call's Conversation card | Captured chat messages and tool calls, if enabled | Check the capture setting and the exported message attributes. For unrendered content, compare the payload with the supported GenAI, OpenInference or provider format. |
 | The call's Spans card, and the Endpoint or Task that made the call | The provider HTTP request under the call, when HTTP client instrumentation is on and the request ran with the model span active; the call and its tool spans in the parent's waterfall | Call missing from the parent's waterfall: the span was started outside the request's context. No Endpoint or Task at all: nothing traces the request, which a scoped AI run does not add. |
-| `/issues` if the test failure was exported | One issue, and the failed call listed as an error row on `/ai-traces` | Issue but no AI Trace: the span kind is `INTERNAL`. |
+| `/issues` if the test exception was exported | An issue and a failed model call in **AI Traces > Traces** | If only the issue appears, check whether you recorded `exception.*` on an `INTERNAL` span. Use a separate `CLIENT` model span. |
 | Conversational products | The checks in "Verify" of [ai-agent.md](ai-agent.md) | |
 
 ## Report

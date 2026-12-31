@@ -1,6 +1,6 @@
 # Learn Traceway
 
-Traceway is an observability platform. Applications send telemetry: OpenTelemetry over OTLP/HTTP from backends, and the Traceway SDKs from browser and mobile apps. Traceway turns it into issues, request and task analytics, traces, logs, metrics and dashboards, session replay, AI cost tracking and profiles. On top of that it runs uptime monitors, public status pages, alerting and on-call paging.
+Traceway collects OpenTelemetry data from backends and SDK data from browser and mobile apps. Use it to investigate errors, slow requests, user sessions and AI costs, monitor availability and coordinate incident response.
 
 <!-- cli -->
 This guide explains every part of the product: what each page shows, the terms it uses, how teams are meant to use it, and how an agent reads or changes it through the `traceway` CLI or the MCP server.
@@ -33,7 +33,7 @@ This guide explains every part of the product: what each page shows, the terms i
 <!-- mcp -->
 - **Time windows**: every telemetry page is bounded by a range kept in the URL (`?preset=24h`, or `?from=&to=`). Presets: 5m, 30m, 60m, 3h, 6h, 12h, 24h, 3d, 7d, 1M, 3M. Reads take `since`, or `from` and `to`.
 <!-- end -->
-- **Spans are the primitive.** Endpoints, tasks, AI traces and issues are spans promoted at ingest. One **trace id** links a request to its downstream calls, logs and exceptions.
+- **Spans** describe work within a trace. Traceway recognizes endpoints, tasks and AI calls from spans. Exceptions and messages can also arrive in log records. A shared **trace ID** connects a request with downstream calls, logs and errors.
 - **Alert, page, incident** are different things. An **alert** is a rule sending a notification. A **page** is an on-call escalation that keeps going until someone acknowledges it. An **incident** is a period when a monitor was down (or one recorded by hand), with an optional public story on a status page.
 
 ## Topics
@@ -64,6 +64,7 @@ This guide explains every part of the product: what each page shows, the terms i
 | Traces | `/spans`, `/spans/<traceId>` | traces-and-logs.md |
 | Profiles | `/profiles` | sessions-and-ai.md |
 | Sessions | `/sessions` (browser and mobile projects) | sessions-and-ai.md |
+| Visitor Paths | `/visitor-paths` (browser projects) | rum.md |
 | AI Traces | `/ai-traces` (Traces), `/ai-traces/conversations`, `/ai-traces/users` | sessions-and-ai.md |
 | Metrics (the project's dashboards) | `/dashboards` | metrics-and-dashboards.md |
 | Shared dashboard | `/embed/dashboard` | metrics-and-dashboards.md |
@@ -73,13 +74,14 @@ This guide explains every part of the product: what each page shows, the terms i
 | Alerts | `/notifications` (Channels), `/notifications/rules`, `/notifications/history` | alerts.md |
 | On-Call | `/on-call` (Pages), `/on-call/overview`, `/on-call/teams`, `/on-call/schedules`, `/on-call/policies` | on-call.md |
 | Connection | `/connection` | organization.md |
-| Account | `/account` | organization.md, on-call.md |
+| Account | `/account` (Personal Access Tokens), `/account/contact-methods`, `/account/notification-rules`, `/account/preferences` | organization.md, on-call.md |
+| Project Settings | Dialog in the project sidebar or the pencil in the project picker (owners and admins) | organization.md |
 | Organization Settings | `/settings` (owners and admins) | organization.md |
-| Data Collection | **Data Collection** in the sidebar (browser, Flutter, Android, iOS and React Native projects) | data-collection.md |
-| Organization | `/organization` (Overview with the servers), and below it `issues`, `traces`, `logs`, `dashboards`, `service-map`, `monitors`, `on-call` | organization.md |
+| Data Collection | `/data-collection` (browser and mobile projects) | data-collection.md |
+| Organization | `/organization` (Overview), with `issues`, `traces`, `logs`, `dashboards`, `service-map`, `monitors` and `on-call` below it | organization.md |
 | Project setup | `/setup` (an organization that already has projects: `/setup?mode=add`) | organization.md |
 
-Browser, Flutter, Android, iOS and React Native projects also have Sessions, Metrics, SLOs, Logs, Traces and Data Collection. The views need the platform's 2.x SDK (React Native: `@tracewayapp/react-native` 2.1.0 or later); a 1.x app (iOS 0.1.x, React Native 1.x and 2.0) sends only issues.
+Browser, Flutter, Android, iOS and React Native projects have Sessions, Metrics, SLOs, Logs, Traces and Data Collection. Remote collection rules require the 2.x SDKs (`@tracewayapp/react-native` 2.1.0 or later for React Native). Older SDKs may still send data such as errors and session recordings.
 
 ## Common questions
 

@@ -4,17 +4,19 @@
 
 Traceway is OpenTelemetry native. A **trace** is one logical operation (a request, a queued job, an LLM call) as it moves through the system. It is a tree of **spans** that share one **trace id** (32 hex characters). Each span has a span id, a parent span id (empty for a root), a name, a kind (`SERVER`, `CLIENT`, `INTERNAL`, `PRODUCER`, `CONSUMER`), a start time, a duration, a status, attributes and events.
 
-At ingest, some spans are also copied into the tables the list pages read. The copy keeps the span's ids:
+Traceway keeps each accepted span and classifies it when it arrives. The list pages use separate records with the same IDs.
 
 | Span | Becomes |
 |---|---|
-| An HTTP `SERVER` span (or a root `INTERNAL` span with HTTP attributes) that is an entry point: no HTTP server span above it in the same export batch, so nested HTTP spans exported separately can each become an endpoint | An **endpoint** request (`endpoints-and-tasks.md`) |
-| A `CONSUMER` span, or a root span with `console.command` | A **task** run |
-| A span with `gen_ai.*` attributes, unless it already became an endpoint or task | An **AI trace** (`sessions-and-ai.md`) |
+| An HTTP `SERVER` entry span or a root `INTERNAL` span with HTTP attributes | An **endpoint** request (`endpoints-and-tasks.md`) |
+| A `CONSUMER` span, or a root `INTERNAL` span with `console.command` | A **task** run |
+| An OpenInference `LLM` span, or a span with `gen_ai.*` attributes and no OpenInference kind | An **AI trace** (`sessions-and-ai.md`) if it didn't already match an endpoint or task |
 | An `exception` event (or `exception.*` attributes) on any span | An **issue** occurrence (`issues.md`) |
 | Everything else | A span in the waterfall |
 
-So an endpoint's waterfall is just the spans of its trace below its own span, and everything connected to it is whatever shares its trace id. An exception belongs to the nearest endpoint, task or AI trace above the span it happened on.
+Traceway checks for exceptions separately. An `INTERNAL` span with exception attributes stays out of Endpoints, Tasks and AI Traces. A nested HTTP server span can appear as an extra endpoint if its local server ancestor was exported separately.
+
+An endpoint's waterfall shows the work under its span. The whole trace follows the same trace ID across the organization. A span exception belongs to its nearest enclosing endpoint, task or AI call when available.
 
 Two rules worth knowing when something seems missing:
 
@@ -72,15 +74,16 @@ OpenTelemetry log records with a timestamp, severity, service (`service.name`), 
 - **Scope** attributes describe the logger or instrumentation library.
 - **Log** attributes belong to one record (`user.id`, `order.id`).
 
-Severity is a number, grouped into levels: TRACE 1 to 4, DEBUG 5 to 8, INFO 9 to 12, WARN 13 to 16, ERROR 17 to 20, FATAL 21 and up. The **Level** filter is a threshold: **Level is at least WARN** keeps warnings and worse.
+The **Level** filter uses the severity number. TRACE starts at 1, DEBUG at 5, INFO at 9, WARN at 13, ERROR at 17 and FATAL at 21. **Level is at least WARN** excludes text-only warnings because their number is 0, even when the badge says WARN.
 
 Filters, which all combine:
 
-- **The filter bar**: typed text searches the message (the body). Picking or typing a field instead, such as `service is payments` or `service!=payments`, adds a filter. Each filter is a pill whose field, comparison and value can be clicked to change. On ClickHouse a single-word body search is a fast whole-word match that is case sensitive (`timeout` does not find `Timeout` or `timeouts`). Anything longer, and every search on SQLite and DuckDB, is a case-insensitive substring match.
+- **Message** searches the body. On ClickHouse, a single ASCII alphanumeric word is case-sensitive and matches a whole token (`timeout` misses `Timeout` and `timeouts`). Other queries and all SQLite and DuckDB body searches use case-insensitive substring matching. For ranges over 24 hours add a level, attribute filter or exact match such as `service=payments`.
+- **The filter bar** accepts `service is payments` or `service!=payments`. Enter accepts the highlighted suggestion. Use **Exactly** to keep the literal value if the suggestions differ.
 - **Level**: a threshold from TRACE to FATAL.
 - **Service**, **Scope**, **Trace ID**, **Span ID** and **Exact message**, with **is** and **is not**. Service and Scope also take **contains** and **doesn't contain**.
 - **Attribute filters**: any `resource.*`, `scope.*` or log attribute key (typed as `log.<key>`), with the same four comparisons, or **exists** / **doesn't exist**, which match on the key alone. **is not** is how teams mute a noisy logger. In an expanded log row, the filter icon on an attribute offers the same operators for that value and key, and the body, trace id, span id and scope tiles filter on an exact match in one click. A log attribute whose own key starts with `resource.` or `scope.` is shown as `log.<key>`.
-- **Time range**: presets or custom, 24 hours by default. Results are newest first by default (timestamp, level and service are sortable), and scrolling to the end of the list loads more.
+- **Time range** defaults to 24 hours. Results start newest first. Sort by timestamp, level or service. Scroll to the bottom or choose **Load 50 more** for the next records.
 
 Filters are kept in the URL, so a filtered view can be shared.
 
@@ -92,7 +95,7 @@ Filters are kept in the URL, so a filtered view can be shared.
 
 Structured message templates (Serilog, `Microsoft.Extensions.Logging` and others) are rendered inline: `{Provider}` in the body is replaced by the matching attribute and highlighted. A placeholder with no attribute stays as written.
 
-**Logs and traces**: a log written inside an active span carries that span's trace and span ids. Every endpoint request, task run and AI trace page has a **Logs** panel with that trace's logs from the same project, and the trace page lists them from the whole organization.
+**Logs and traces**. Log records with a trace ID appear on the **Logs** card for a request, task run or AI call in the same project. Open the whole trace to include other projects in the organization. Both views look one hour either side of the trace timestamp.
 
 Retention: 90 days on ClickHouse. Self-hosted SQLite and DuckDB keep 30 days by default, and an operator can also cap the row count.
 

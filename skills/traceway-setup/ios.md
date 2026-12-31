@@ -6,20 +6,20 @@ An Objective-C app uses the SDK through one small Swift bridge file (see "Object
 
 ## Choose the version
 
-A new integration installs **2.1.0**. It needs Xcode 26.4 or later (Swift 6.3), iOS 13 or later, and a Traceway server that accepts iOS projects (Traceway Cloud does).
+For a new integration, use **2.3.0**. It needs Xcode 26.4 or later (Swift 6.3), iOS 13 or later, and a Traceway server that accepts iOS projects (Traceway Cloud does).
 
 Read the resolved version in `Package.resolved` (pin `traceway-ios`) before changing anything:
 
-- **2.x** (`2.0.0-beta.N` or 2.1.x): move it to `from: "2.1.0"`. The 2.0 start call still works (see "Upgrading from 2.0").
+- **2.x** apps can update within the same major. The examples use `from: "2.3.0"`. The 2.0 start call still works (see "Upgrading from 2.0").
 - **0.1.x** (older projects): errors and crashes only, started with `Traceway.start`. Keep it unless the user asks to upgrade or asks for something only 2.x has (breadcrumbs, sessions, replay, Data Collection rules, captures, request spans, app hangs, log capture, performance metrics, another OpenTelemetry destination). Upgrading removes the options `debounceMs`, `retryDelayMs`, `maxPendingExceptions`, `maxLocalFiles` and `localFileMaxAgeHours`; delete them from the call. Unsent 0.1.x report and crash files are not delivered: the first 2.x start deletes them.
 
 ## Install
 
-In Xcode: **File > Add Package Dependencies…**, enter `https://github.com/tracewayapp/traceway-ios.git`, choose the Dependency Rule **Up to Next Major Version** from 2.1.0, and add the **Traceway** library to the app target. In a `Package.swift`:
+In Xcode: **File > Add Package Dependencies…**, enter `https://github.com/tracewayapp/traceway-ios.git`, choose the Dependency Rule **Up to Next Major Version** from 2.3.0, and add the **Traceway** library to the app target. In a `Package.swift`:
 
 ```swift
 dependencies: [
-    .package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "2.1.0"),
+    .package(url: "https://github.com/tracewayapp/traceway-ios.git", from: "2.3.0"),
 ],
 targets: [
     .target(
@@ -39,7 +39,7 @@ The package identity is `traceway-ios` and the product is `Traceway`, so the tar
    packages:
      Traceway:
        url: https://github.com/tracewayapp/traceway-ios.git
-       from: 2.1.0
+       from: 2.3.0
    targets:
      MyApp:
        dependencies:
@@ -47,7 +47,7 @@ The package identity is `traceway-ios` and the product is `Traceway`, so the tar
            product: Traceway
    ```
 
-   then `xcodegen generate`. Tuist (`Project.swift`): `packages: [.remote(url: "https://github.com/tracewayapp/traceway-ios.git", requirement: .upToNextMajor(from: "2.1.0"))]` and `.package(product: "Traceway")` in the target's `dependencies`.
+   then `xcodegen generate`. Tuist (`Project.swift`): `packages: [.remote(url: "https://github.com/tracewayapp/traceway-ios.git", requirement: .upToNextMajor(from: "2.3.0"))]` and `.package(product: "Traceway")` in the target's `dependencies`.
 2. Otherwise edit `project.pbxproj` with the five entries Xcode would write. Pick three new 24-hex-digit IDs that do not occur in the file yet (below `PKGREF`, `PRODDEP`, `BUILDFILE`), keep the file's tabs, and add:
 
    ```
@@ -75,7 +75,7 @@ The package identity is `traceway-ios` and the product is `Traceway`, so the tar
             repositoryURL = "https://github.com/tracewayapp/traceway-ios.git";
             requirement = {
                 kind = upToNextMajorVersion;
-                minimumVersion = 2.1.0;
+                minimumVersion = 2.3.0;
             };
         };
    /* End XCRemoteSwiftPackageReference section */
@@ -89,7 +89,7 @@ The package identity is `traceway-ios` and the product is `Traceway`, so the tar
    /* End XCSwiftPackageProductDependency section */
    ```
 
-   Add to an existing `files`, `packageProductDependencies` or `packageReferences` list rather than writing a second one, and touch only the app target (not test or extension targets). Xcode resolves the package (and writes `Package.resolved`) the first time the user opens the project; tell them so. If the file looks generated or unusual (no `objects = {`, a workspace with several projects), ask the user to add the package in Xcode instead: **File > Add Package Dependencies…**, paste `https://github.com/tracewayapp/traceway-ios.git`, **Dependency Rule** **Up to Next Major Version** with `2.1.0`, **Add Package**, tick **Traceway** for the app target, **Add Package**.
+   Add to an existing `files`, `packageProductDependencies` or `packageReferences` list rather than writing a second one, and touch only the app target (not test or extension targets). Xcode resolves the package (and writes `Package.resolved`) the first time the user opens the project; tell them so. If the file looks generated or unusual (no `objects = {`, a workspace with several projects), ask the user to add the package in Xcode instead: **File > Add Package Dependencies…**, paste `https://github.com/tracewayapp/traceway-ios.git`, **Dependency Rule** **Up to Next Major Version** with `2.3.0`, **Add Package**, tick **Traceway** for the app target, **Add Package**.
 
 ## Initialize
 
@@ -138,8 +138,8 @@ func application(
 - `version` is not passed: the SDK reports the bundle's `CFBundleShortVersionString`. Add `version: "…"` only when the app must report another version.
 - `token` is the project token. The SDK sends to Traceway Cloud (`https://cloud.tracewayapp.com`) by default. Pass `baseUrl` (a `String`) only for a self-hosted server: `baseUrl: info?["TracewayURL"] as? String ?? ""`.
 - Swift keeps `Traceway.init(...)` for initializers, so iOS calls it `initialize` (the browser and Android say `init`, Flutter `run`).
-- `initialize` never crashes the app. With settings it cannot use (no token, a `baseUrl` that is not an HTTP(S) URL) it logs one `[Traceway] not started: …` line, returns `nil` and the SDK stays off. A second call does not start a second client. A `baseUrl` without a scheme gets `https://`, and a blank one is Traceway Cloud.
-- Without debug the console still says once when the token is rejected (HTTP 401), when the server does not take iOS 2.x telemetry (HTTP 404) and when a call came before `initialize`. With `debug: true` it logs `[Traceway] started (2.1.0) for https://…` and why an issue was dropped.
+- A malformed server URL or a missing token without a standalone `telemetry` configuration can prevent startup. Check for a `nil` return from `initialize` and a `[Traceway] not started: …` log line. A second call reuses the running client. The SDK adds `https://` when the scheme is missing and uses Traceway Cloud when `baseUrl` is blank.
+- Without debug the console still says once when the token is rejected (HTTP 401), when the server does not take iOS 2.x telemetry (HTTP 404) and when a call came before `initialize`. With `debug: true` it logs `[Traceway] started (2.3.0) for https://…` and why an issue was dropped.
 - A SwiftUI app records no screens by itself (its window, `NavigationStack` and sheets use SwiftUI's own controllers): add `.tracewayScreen("/path")` to each screen's root view (see "Manual capture"). UIKit view controllers need no code.
 - `screenCapture: true` turns on the wireframe replay. Later SDKs default to it, but 2.1.0 and earlier default to `false` and a Data Collection rule cannot raise it, so keep it in the start code. Leave the other defaults; do not add `recordAllSessions: true` to prove that setup works.
 
@@ -199,7 +199,7 @@ After `initialize`:
 
 Errors and messages stream. Every other signal is buffered until an exception, a trigger or a capture uploads it, unless a Data Collection rule says otherwise. Identical errors within a second collapse into one, and at most 60 errors a minute are sent.
 
-The SDK never takes the app down. It has no traps in its sources, contains its own failures (network, server settings, your callbacks) and lets the app's own operation go on. Public calls before `initialize` or after `shutdown` do nothing.
+The iOS SDK handles internal failures such as network errors, invalid server settings or a throwing callback. Public calls before `initialize` or after `shutdown` do nothing.
 
 ## Manual capture
 
@@ -379,7 +379,7 @@ The dashboard's Symbol Upload card shows the same upload as one `curl -X POST ht
 
 Set the dashboard's time picker to the last 15 minutes.
 
-1. Run with `TracewayOptions(debug: true)`: the Xcode console logs `[Traceway] started (2.1.0) for https://…`. A `[Traceway] not started: …` line says why it did not start (most often an empty token: the `.xcconfig` is not the target's configuration file, or the `Info.plist` key is missing).
+1. Run with `TracewayOptions(debug: true)`: the Xcode console logs `[Traceway] started (2.3.0) for https://…`. A `[Traceway] not started: …` line says why it did not start (most often an empty token: the `.xcconfig` is not the target's configuration file, or the `Info.plist` key is missing).
 2. In a Debug build, call `Traceway.captureException(SomeError())` from a button, then `Traceway.flush(timeout: 5)`. The issue appears on `/issues` within seconds, with its breadcrumbs and, with `screenCapture: true`, the replay clip.
 3. `/sessions` lists the session, with its timeline and replay.
 4. Crash path: run a Release build **without the debugger** (install from Xcode, stop, launch from the home screen), crash it (`fatalError()`, a force-unwrapped `nil`), then launch it again. The crash appears on `/issues`. With the debugger attached, lldb catches the signal first and nothing is recorded.

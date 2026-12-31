@@ -66,7 +66,7 @@ Do not ask the user to paste tokens into chat. Ask them to set the values in the
 | Browser project token | Browser SDK (`token`) | Build-time public configuration; never reuse the backend token. Follow the framework's public environment-variable prefix. |
 | Mobile project token | Flutter, Android, iOS and React Native SDK (`token`) | Build configuration (`.env` with `--dart-define-from-file`, `local.properties`, an untracked `.xcconfig`, Expo's `.env.local`); never reuse the backend or browser token. |
 | Server URL | Browser, Flutter, Android, iOS and React Native SDK (`baseUrl`) and every uploader | Only for a self-hosted server; Traceway Cloud is the SDK default. Not a secret. |
-| Upload token | Frontend source maps and mobile symbols/mappings | CI secret. Every browser, Flutter, Android and iOS project has one from the start, on **Connection** (Source Map Upload or Symbol Upload card). Never embed it in the application. |
+| Upload token | Browser and React Native source maps, mobile debug symbols and mappings | CI secret. Open **Connection > Manual** and use **Source Map Upload** or **Symbol Upload**. Browser, Flutter, Android and iOS projects start with a token. For React Native select **Generate Upload Token** if needed. Never embed it in the application. |
 
 Runtime credentials take explicit component names. Adapt these to the repository's conventions:
 

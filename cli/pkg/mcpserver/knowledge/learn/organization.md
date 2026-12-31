@@ -2,10 +2,10 @@
 
 ## Organizations and projects
 
-- An **organization** is the tenant. It owns members and roles, projects, dashboards, teams, schedules, escalation policies and status pages. Nothing is shared across organizations. A user can belong to several, with one role in each.
-- A **project** is one application boundary and belongs to exactly one organization. Telemetry is isolated per project, and almost every page is scoped to the current project. Switch projects from the project picker at the top of the sidebar, where projects are grouped under their organization. **New Project** at the bottom of the picker adds one.
+- An **organization** owns projects, dashboards, teams, schedules, escalation policies and status pages. A user can belong to several organizations with a separate role in each.
+- Each **project** belongs to one organization. Members can read all of its projects. To switch projects or create one, open the project picker at the top of the sidebar. **New Project** requires an organization role of `user`, `admin` or `owner`.
 - **Frameworks**: a backend project is always **OpenTelemetry**, whatever the language. Browser projects are React, Svelte, Vue.js or jQuery, and mobile projects are Flutter, React Native, Android or iOS. Browser and mobile projects get a smaller sidebar with no endpoints, tasks, profiles, AI traces or monitors. They have Issues, Sessions, Traces, Logs, Metrics (their dashboards), SLOs, Alerts, On-Call, Connection and Data Collection, and browser projects also have Visitor Paths.
-- **Recommended split**: one backend project for all server-side signals (APIs, workers, schedulers, AI calls, logs, metrics, the host agent), with a distinct `service.name` per process. One project per independently deployed browser app and per independently released mobile app. Prefer more projects over more organizations: the organization views, dashboards, on-call and status pages are all organization-wide.
+- Start with one backend project for APIs, workers, scheduled jobs, AI calls and host metrics. Give each service a distinct `service.name`. Create one project per deployed browser app and independently released mobile app. Use separate organizations when groups must have different read access.
 
 ## Roles
 
@@ -22,23 +22,25 @@ A token or agent login never has more access than the person who created it.
 
 ## Home page (`/`)
 
-The project's landing page (**Dashboard** in the sidebar). It answers "is anything wrong right now?":
+Open **Dashboard** in the project sidebar for a summary of the last 24 hours.
 
 - **Starred** widgets from dashboards, always over the last 24 hours. They can be reordered, resized and unstarred.
 - **Endpoints** (backend projects): the worst endpoints by impact over 24 hours (Good ones hidden), with Calls, Typical (P50), Slow (P95) and Impact.
-- **Browser and mobile projects** show the last 24 hours of sessions, sessions without errors, errors, and Largest Contentful Paint (web) or cold start (apps) at P75, with the latest sessions.
+- **Browser and mobile projects** show sessions, the share without errors, errors and recent sessions. The performance tile shows p75 Largest Contentful Paint for browsers or p75 cold start time for Flutter, Android and iOS. The React Native SDK doesn't report cold start time.
 - **Issues**: the 10 latest issues in 24 hours, messages excluded.
-- During an organization's first 72 hours, a project with no data yet shows **Connect Your Application** with setup steps and **Check Again**. After that an empty project shows its empty dashboard, and the setup steps stay on the **Connection** page. An account with no projects shows **Create Your First Project** with **Set Up Projects**, which opens the guided setup at `/setup`. An organization that already has projects adds more at `/setup?mode=add` (titled **Add Projects**, with the AI and Manual tabs): the page at `/organization/projects` has an **Add Projects with Your Agent** button for it, and `traceway setup apply` links `/setup?mode=add&organizationId=<id>` to review and approve a plan.
+- **Connect Your Application** appears for projects with no data during the organization's first 72 hours. After sending data, select **Check Again**. The steps remain available under **Connection**.
+
+For the first project, choose **Set Up Projects** on the empty dashboard (`/setup`). To add projects to an existing organization, use `/setup?mode=add` or **Add Projects with Your Agent** on `/organization/projects`. Setup links include `organizationId` when an organization is already selected.
 
 From an agent, the same question is the `whats_broken` recipe: recent exceptions, error logs and the worst endpoints by impact.
 
 ## Organization views (`/organization`)
 
-For organizations with more than one project: open the organization's **Overview** in the project picker. The sidebar then lists the organization's pages. Login lands here when the first organization has several projects. A single-project organization has no organization pages. Every member can open them, read-only included, and they only show projects the person can already see. If one project cannot be read, the rest still render with a notice.
+Select **Overview** under the organization name in the project picker. It appears for every member when the organization has at least two projects. After login, you land here if your first organization has several projects. Otherwise, you go straight to the project dashboard.
 
 | Page | What it shows |
 |---|---|
-| **Overview** | A card per project with its last 24 hours and what is wrong right now (open pages, monitors down, SLOs out of error budget), the ones that need attention first. Below them **Servers**: every server reporting metrics in the last 30 minutes, one row per `server_name` per project: CPU, memory, disk, network, last signal, and host, OS, cloud and Kubernetes details. Health: **Critical** (CPU or memory 95% or more, disk 90% or more), **Warning** (CPU 80%, memory 85%, disk 80%), **Stale** (nothing for 3 minutes), **Healthy**. Filter by health and project, group by project or Kubernetes cluster. A row opens that server's dashboard. Needs host metrics from the OTel Agent or a collector. |
+| **Overview** | The last 24 hours for each project, with open pages, down monitors and exhausted SLO budgets. Projects that need attention appear first. |
 | **Issues** | Issues from every project in the range (24 hours by default), with the project, trend, events and last seen |
 | **Traces** | Requests that pass through more than one project, with the time each service spent in them |
 | **Logs** | One stream of log lines from every project |
@@ -48,16 +50,28 @@ For organizations with more than one project: open the organization's **Overview
 | **On-Call** | Pages from every project (1 month by default), filtered by status and searchable, refreshed every minute |
 | **Organization Settings** | See below. Owners and admins only. |
 
-The Servers list and Monitors are hidden when every project is a browser or mobile app.
+**Servers** on **Overview** shows hosts that reported metrics during the last 30 minutes. Each row represents one `server_name` in one project. Filter by health or project, group by project or Kubernetes cluster, and select a row to open the server's dashboard.
+
+- **Stale** means no metric for three minutes. Otherwise the latest values determine the state.
+- **Critical** means CPU or memory at least 95%, or disk at least 90%.
+- **Warning** starts at 80% CPU, 85% memory or 80% disk. Other fresh servers are **Healthy**.
+
+After seven days without host metrics the server list disappears. Organizations with only browser or mobile projects have neither **Servers** nor **Monitors**.
 
 ## Connection (`/connection`)
 
-The setup guide for the current project: the project token, the OTLP endpoint and the snippet for the chosen language and framework. The install commands name the current SDK version. The start code takes the project `token` and, for self-hosted servers, `baseUrl`. The guide shows where to put these values (`.env` with the bundler's public prefix, Flutter `.env` with `--dart-define-from-file`, Android `local.properties` with `buildConfigField`, iOS `Traceway.xcconfig` with `Info.plist` keys, React Native `.env.local` with Expo's `EXPO_PUBLIC_` prefix). The React Native install step also runs `pod install` and says that session replay needs a rebuilt app, and with Expo a development build. Two tabs:
+Choose how to connect the current project.
 
-- **AI**: install the skills with `npx skills add tracewayapp/skills --all` and paste a ready-made prompt with the URL and token. The `traceway-setup` skill instruments the application.
-- **Manual**: step-by-step setup.
+<!-- cli -->
+- **AI** provides a setup prompt and the command `npx skills add tracewayapp/skills --all` to install the `traceway-setup` skill.
+<!-- mcp -->
+- **AI** provides a setup prompt for the `traceway-setup` skill.
+<!-- end -->
+- **Manual** shows the project token and setup steps. For a backend, select the language and framework to get the OTLP endpoint and exporter settings. For browser and mobile apps, use the SDK snippet and pass `baseUrl` if self-hosting.
 
-Browser, Flutter, Android and iOS projects also get **Source Map Upload** (browser) or **Symbol Upload** (Flutter, Android and iOS) with the project's upload token for CI, hidden from read-only members. The token exists from the moment the project is created (and `traceway setup` can write it into an env file when the plan asks); regenerating it invalidates the old one.
+Use the bundler's public prefix for browser variables, `--dart-define-from-file` for Flutter, `local.properties` and `buildConfigField` for Android, or `Traceway.xcconfig` and `Info.plist` for iOS. Expo uses `EXPO_PUBLIC_` in `.env.local`. React Native replay requires a rebuilt app and, with Expo, a development build.
+
+Under **Manual**, use **Source Map Upload** for browser and React Native projects or **Symbol Upload** for Flutter, Android and iOS. New projects in these groups already have an upload token except for React Native. If it's missing, select **Generate Upload Token**. Keep this token in CI. Regenerating it invalidates the previous one. Read-only members cannot see or generate it.
 
 ## Account (`/account`)
 
@@ -69,30 +83,44 @@ Per-person settings, opened from your name at the bottom of the sidebar:
 
 ## Organization Settings (`/settings`, owners and admins)
 
-Stacked sections, with an organization switcher for people who manage several:
+Open the gear next to the organization in the project picker. Owners and admins can also open **Organization Settings** from the organization's sidebar.
 
 - **Organization Details**: the name, and the timezone (**Update Timezone**), which sets the timestamps every member sees and the default for new schedules.
 - **Team Members**: name, email, role, status, per-project role overrides. **Pending Invitations**. Invitations carry a role.
 - **Agent Access**: the **Allow agent writes** switch and the **Agent activity** log (when, who, credential, project, action, result). See below.
 
-Per-project settings are in **Project Settings** in the project's sidebar (owners and admins), or behind the pencil next to the project in the project picker: **Project** (name, framework), **Healthchecks** (drop healthy healthcheck requests, extra healthcheck paths), **Profiles** (extra pprof labels), **AI** (flagged term packs and custom terms), and the **Danger Zone**. Remote SDK config (rules and captures) is not here: browser, Flutter, Android and iOS projects have a **Data Collection** page in the sidebar, see `data-collection.md`.
+For project settings, select **Project Settings** in the project's sidebar or the pencil beside its name in the picker. Owners and admins can edit the name, framework, healthcheck filters, profile labels and AI flagged terms here. Browser and mobile SDK rules and captures have their own **Data Collection** page (see `data-collection.md`).
 
 ## How agents get access
 
 <!-- cli -->
-- The `traceway` CLI and the `/mcp` server are **read only** for product data. The one exception is `traceway setup apply`, which submits an approved project setup plan with a `tws_` setup token. Logins use a browser device flow, `--password`, or a personal access token.
+The `traceway` CLI and `/mcp` server read product data. The CLI has a separate setup flow. `traceway setup apply` submits an approved project plan with a `tws_` setup token. For regular access use a browser device login, `--password` or a personal access token.
 <!-- mcp -->
-- The `traceway` CLI and the `/mcp` server are **read only** for product data. The one exception is `traceway setup apply`, which submits an approved project setup plan with a `tws_` setup token. An MCP client connects with OAuth or a personal access token.
+Connect to `/mcp` with OAuth or a personal access token to read product data. A separate setup token authorizes an approved project setup plan.
 <!-- end -->
-- **Writes are opt in at three levels**, all of which must agree:
-  1. A write credential: a `tww_` token, a `traceway-write` login, or the `/mcp/write` server.
-  2. An organization owner or admin turns on **Organization Settings > Agent Access**.
-  3. The person behind the credential has the role the change needs, as in the dashboard. A `readonly` member can still acknowledge and resolve pages, but not make the other writes.
-- Agent credentials reach an explicit set of HTTP routes. Agents can configure monitors, status pages, alert channels/rules, teams, schedules, overrides, escalation policies, their own contact methods and personal notification chains, and create read-only personal access tokens for their own account. Organization member listing is available to admins for resolving responder IDs. Account identity, member mutations, revoking tokens, creating write tokens and organization settings still refuse them, as do recording status page incidents, posting public timeline updates, uploading status page logos and starting SDK captures. Each permitted write retains the dashboard role checks and requires Agent Access.
-- A host application can use a read token to issue an expiring dashboard link for an authorized viewer; issuing one is not an agent write. [Sharing and embedding a dashboard](metrics-and-dashboards.md#sharing-and-embedding-a-dashboard)
-- Every agent write, accepted or refused by the switch, is in the agent activity log for 90 days.
 
-The writes agents can make are archiving and unarchiving issues, acknowledging and resolving pages, enabling, disabling and snoozing alert rules, running a monitor, creating and editing post-mortems, marking an endpoint slow, and creating, replacing, reordering and deleting a browser, Flutter, iOS or Android project's remote SDK config rules. Those rules can stream breadcrumbs for every visitor, turn on full-session replay and switch input masking off (`maskAllInputs: false`), within the app's `init()` ceilings and the plan, so an admin who turns on Agent Access allows that too. The `traceway-write` skill covers how to make these writes safely.
+An agent write requires all three conditions.
+
+<!-- cli -->
+1. Use a write credential, such as a `traceway-write` login, a `tww_` token or OAuth with write scope on `/mcp/write`.
+<!-- mcp -->
+1. Connect to `/mcp/write` with OAuth write scope or a `tww_` token.
+<!-- end -->
+2. An owner or admin enables **Organization Settings > Agent Access > Allow agent writes** in the selected project's organization.
+3. The person behind the credential has the role required for the action.
+
+| Who | Allowed changes |
+|---|---|
+| Any member | Acknowledge and resolve pages, create schedule overrides, manage personal contact methods and notification chains, create personal read tokens |
+| Project writers | Archive or unarchive issues, mark endpoints slow, manage monitors, SLOs, alert channels and rules, run monitors, create or edit post-mortems, change SDK collection rules |
+| Organization writers | Import dashboards. Applying one also requires write access to the project. |
+| Owners and admins | Manage status pages, teams, schedules and escalation policies |
+
+Remote collection rules can enable streaming, full-session replay and `maskAllInputs: false` within the limits of the app and plan. This applies to browser, Flutter, Android, iOS and React Native projects. See the `traceway-write` skill before changing these settings.
+
+Agents can only access specific routes. Owners and admins can look up members to identify responders. Member changes, organization and project settings, token revocation, new write tokens, public incident updates, status page logos and targeted SDK captures require the dashboard.
+
+**Agent activity** records agent writes and attempts blocked by the organization switch for 90 days. A [dashboard share link](metrics-and-dashboards.md#sharing-and-embedding-a-dashboard) counts as a read. A read credential can issue one if its owner has project write access.
 
 | Task | CLI | MCP tool |
 |---|---|---|

@@ -55,9 +55,9 @@ Identical to the SQLite image: blobs (source maps, session recordings, AI traces
 
 ## Configuration
 
-All [SQLite deployment variables](/server/sqlite#configuration) apply unchanged (`JWT_SECRET`, `APP_BASE_URL`, `SQLITE_PATH`, `STORAGE_*`, `S3_*`, `PORTS`, `LOG_RECORDS_MAX_ROWS`, `SESSION_RECORDING_RETENTION_DAYS`). The one exception is `SQLITE_CACHE_SIZE_MB`, which sizes the SQLite telemetry store and has no effect here. The retention worker prunes the DuckDB telemetry tables hourly and issues a `CHECKPOINT` afterwards so deleted rows are actually reclaimed from disk. It keeps 30 days by default, configurable with `DUCKDB_RETENTION_DAYS` (when that is unset, a configured `SQLITE_RETENTION_DAYS` still applies as a fallback).
+All [SQLite deployment variables](/server/sqlite#configuration) apply unchanged (`JWT_SECRET`, `APP_BASE_URL`, `SQLITE_PATH`, `STORAGE_*`, `S3_*`, `PORTS`, `LOG_RECORDS_MAX_ROWS`, `SESSION_RECORDING_RETENTION_DAYS`). The one exception is `SQLITE_CACHE_SIZE_MB`, which sizes the SQLite telemetry store and has no effect here.
 
-On top of those, the DuckDB build has these knobs:
+The DuckDB build also accepts these settings.
 
 | Variable | Default | Description |
 |----------|---------|-------------|
@@ -98,6 +98,14 @@ Out of Memory Error: could not allocate block of size 256.0 KiB (1023.8 MiB/1.0 
 The default was 80% of memory. The DuckDB Compose file and the Docker example also used to set `DUCKDB_MEMORY_LIMIT=2GB`. Remove that setting to enable automatic sizing, which starts at half of available memory and can rise to 80% for large indexes. To keep a fixed budget, specify a size such as `1600MB` for a 2 GB container. DuckDB does not accept a percentage.
 
 The [browser image](/server/browser) examples still set `2GB` to leave room for Chromium. If you run browser checks in the same container, account for each concurrent browser before changing that budget.
+
+## Retention and disk space
+
+With retention enabled, Traceway deletes expired telemetry at startup and once an hour, then runs a `CHECKPOINT`. DuckDB can reuse free space inside the file for new telemetry. The file shrinks only when the free space reaches the end.
+
+Traceway usually deletes small batches of expired spans without pausing other work. When enough space could be recovered, it waits up to 30 seconds in total for running queries and bulk writes to finish. If the database stays busy, Traceway deletes the expired spans and retries compaction on a later pass.
+
+During compaction, queries and ingest pause while Traceway reclaims space and rebuilds the trace index. **Compaction itself can take longer than 30 seconds.** If it makes no progress, Traceway keeps deleting expired spans and waits for more data to arrive or expire before trying again.
 
 ## Persistence
 

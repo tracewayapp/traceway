@@ -23,6 +23,13 @@ func duckDBLimitMiB(memoryMiB, indexBytes int64) int64 {
 
 var indexBudget *duckDBIndexBudget
 
+// HoldIndexBudget saves the automatic DuckDB memory budget so a test can put
+// the previous one back with the database globals.
+func HoldIndexBudget() func() {
+	previous := indexBudget
+	return func() { indexBudget = previous }
+}
+
 type duckDBIndexBudget struct {
 	mu                         sync.Mutex
 	memoryMiB, limitMiB, spans int64

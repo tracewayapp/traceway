@@ -945,7 +945,7 @@
 		{/each}
 	</Sidebar.SidebarContent>
 	<Sidebar.SidebarFooter
-		class="border-border p-2 transition-[padding] group-data-[collapsible=icon]:border-t group-data-[collapsible=icon]:p-2.5"
+		class="border-border p-2 transition-[padding] group-data-[collapsible=icon]:border-t group-data-[collapsible=icon]:p-2.5 md:pb-0"
 	>
 		<Sidebar.SidebarMenu>
 			<Sidebar.SidebarMenuItem>

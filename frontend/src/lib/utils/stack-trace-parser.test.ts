@@ -191,4 +191,11 @@ describe('parseStackTrace with obfuscated Dart frames', () => {
 			'app main @ package:shop/main.dart:5:3'
 		]);
 	});
+
+	it('labels a frame the same with and without 0x', () => {
+		for (const offset of ['1be787', '0x1be787']) {
+			const parsed = parseStackTrace(`Gone\n#0  _kDartSnapshotText+${offset}`);
+			expect(shape(parsed.groups)).toEqual(['1 × unresolved']);
+		}
+	});
 });

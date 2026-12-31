@@ -310,6 +310,7 @@ function isIOSEntryFunction(fn: string): boolean {
 }
 
 function extractPackageName(location: string): string {
+	if (dartSnapshotOffset.test(location)) return 'unresolved';
 	const iosImageMatch = location.match(/^(.+?)\+0x[0-9a-fA-F]+$/);
 	if (iosImageMatch) return iosImageMatch[1];
 	if (location === '<compiler-generated>' || location === '<unknown>') return 'system';
@@ -325,7 +326,6 @@ function extractPackageName(location: string): string {
 
 	if (/^third_party\//.test(location)) return 'dart sdk';
 	if (/^lib\/ui\//.test(location)) return 'dart:ui';
-	if (dartSnapshotOffset.test(location)) return 'unresolved';
 
 	return 'library';
 }

@@ -1,13 +1,51 @@
 # Filter bar E2E
 
-Runs against disposable local services. The script sends logs and requests of three services, all named after the run, into one project, creates one paused monitor there, and saves one personal filter per device. Do not point it at shared or production data.
+Use a disposable local instance on a trusted network. The test sends logs and requests from three test services, creates a paused monitor and saves a personal filter for each browser. Keep it away from shared and production data.
 
-1. Build `examples/devtesting-embedded` and run its binary in an empty temporary directory. Its Traceway backend listens on 8082 and seeds the test account and projects.
-2. In `frontend`, build and run `npm run preview -- --host 127.0.0.1 --port 5180` with `TRACEWAY_API_PROXY=http://127.0.0.1:8082`.
-3. Install the existing Playwright harness: `cd testing/shop/traffic && npm ci && npx playwright install chromium`.
-4. From the repository root run `node testing/filter-bar/e2e.mjs ../filter-bar`.
-5. Stop the dashboard and the embedded binary after testing.
+## Start the services
 
-`FILTER_BAR_BACKEND` and `FILTER_BAR_DASHBOARD` override the two URLs, `FILTER_BAR_EMAIL`, `FILTER_BAR_PASSWORD`, `FILTER_BAR_PROJECT` and `FILTER_BAR_TOKEN` the account and the project. `FILTER_BAR_BROWSER=webkit` runs the same checks on Safari's engine. `PLAYWRIGHT_MODULE` and `CHROMIUM_PATH` point the script at another Playwright install or browser.
+1. Build [the embedded example](../../examples/devtesting-embedded/README.md) and run its binary in an empty temporary directory. It seeds the test account and projects. The backend listens on port 8082 by default.
+2. In `frontend/`, run `npm ci`, then `npm run build`. Start the dashboard with `TRACEWAY_API_PROXY=http://127.0.0.1:8082 npm run preview -- --host 127.0.0.1 --port 5180`.
+3. Install Playwright from the repository root with `(cd testing/shop/traffic && npm ci && npx playwright install chromium)`.
 
-The same checks run in a desktop browser and on an emulated phone (iPhone 14, touch), side by side: excluding a service, attribute values from the suggestions, editing the query as text without cutting it off, changing a value in place with the best match on Enter, several filters on one field with the notice when nothing can match them, Clear and Undo, saving and applying a personal filter, filters remembered on the next visit without an extra step for Back, each endpoint keeping its own, and the operators, attributes and suggestions of the organization's **Logs** with the link into the project. It then opens every page with a filter bar and checks that nothing scrolls sideways, the bar has room and the suggestions stay on the screen, and on the phone that the text is large enough for iOS not to zoom in and the buttons are large enough to tap. It fails on any page error or console error and writes screenshots to the output directory.
+## Prepare a fresh database
+
+Two pages show their filter bars only when they have data. Without these steps, the test times out waiting for a combobox on **Metrics** or the organization **Overview**.
+
+1. Sign in at [the local dashboard](http://127.0.0.1:5180) with `admin@localhost.com` and password `admin`. Open **Backend API** and select **Metrics > Browse Dashboards & Templates > OTelemetry Server Agent**.
+2. Send a CPU measurement so the organization overview shows its server list. This example uses the embedded project’s default token.
+
+```bash
+curl -fsS http://127.0.0.1:8082/api/otel/v1/metrics \
+  -H 'Authorization: Bearer backend-dev-token' \
+  -H 'Content-Type: application/json' --data-binary @- <<JSON
+{
+  "resourceMetrics": [{
+    "resource": {"attributes": [{"key":"service.name","value":{"stringValue":"filter-test"}}]},
+    "scopeMetrics": [{"metrics": [{
+      "name": "system.cpu.utilization",
+      "unit": "1",
+      "gauge": {"dataPoints": [{
+        "timeUnixNano": "$(date +%s)000000000",
+        "asDouble": 0.75,
+        "attributes": [{"key":"state","value":{"stringValue":"idle"}}]
+      }]}
+    }]}]
+  }]
+}
+JSON
+```
+
+## Run the test
+
+From the repository root, run `node testing/filter-bar/e2e.mjs ../filter-bar`. The last argument sets the screenshot directory. Stop the dashboard and the embedded binary when you finish.
+
+The test runs side by side on desktop and an emulated iPhone 14. It checks suggestions, text editing, exclusions, conflicting conditions, Clear and Undo, saved filters, per-endpoint history and links from organization logs to project logs. It also checks layout, tap targets, input size and browser errors.
+
+| To change | Environment variables |
+|---|---|
+| Local services | `FILTER_BAR_BACKEND`, `FILTER_BAR_DASHBOARD` |
+| Account | `FILTER_BAR_EMAIL`, `FILTER_BAR_PASSWORD` |
+| Project name and ingest token | `FILTER_BAR_PROJECT`, `FILTER_BAR_TOKEN` |
+| Browser | `FILTER_BAR_BROWSER=webkit` for WebKit after installing it with Playwright |
+| Local installations | `PLAYWRIGHT_MODULE`, `CHROMIUM_PATH` |

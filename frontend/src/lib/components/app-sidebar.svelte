@@ -37,6 +37,7 @@
 		Settings,
 		SlidersHorizontal,
 		Sun,
+		Tag,
 		BookOpen,
 		KeyRound,
 		Upload,
@@ -525,6 +526,7 @@
 	const items = $derived(groups.flatMap((group) => group.items));
 
 	const sidebar = useSidebar();
+	const version = __APP_VERSION__.replace(/^v(?=\d)/, '');
 	const iconMode = $derived(!sidebar.isMobile && sidebar.state === 'collapsed');
 
 	// In icon mode the sub-pages of an item open beside its icon.
@@ -752,6 +754,7 @@
 				onclick={goHome}
 				aria-label={homeItem ? m.shell_nav_go_to({ title: homeItem.title }) : m.shell_nav_home()}
 				data-testid="sidebar-home"
+				title={iconMode ? m.shell_version_label({ version }) : undefined}
 				class="flex shrink-0 rounded-md focus-visible:ring-2 focus-visible:ring-sidebar-ring focus-visible:outline-none"
 			>
 				{#if themeState.isDark}
@@ -942,7 +945,7 @@
 		{/each}
 	</Sidebar.SidebarContent>
 	<Sidebar.SidebarFooter
-		class="border-t border-border p-2 transition-[padding] group-data-[collapsible=icon]:p-2.5"
+		class="border-border p-2 transition-[padding] group-data-[collapsible=icon]:border-t group-data-[collapsible=icon]:p-2.5"
 	>
 		<Sidebar.SidebarMenu>
 			<Sidebar.SidebarMenuItem>
@@ -1056,6 +1059,15 @@
 				</DropdownMenu.Root>
 			</Sidebar.SidebarMenuItem>
 		</Sidebar.SidebarMenu>
+		{#if !iconMode}
+			<div
+				data-testid="sidebar-version"
+				class="flex shrink-0 items-center justify-center gap-1.5 border-t border-border px-2 pt-2.5 pb-1 font-mono text-xs leading-4 wrap-anywhere text-muted-foreground select-text"
+			>
+				<Tag class="size-3.5 shrink-0" aria-hidden="true" />
+				{m.shell_version_number({ version })}
+			</div>
+		{/if}
 	</Sidebar.SidebarFooter>
 </Sidebar.Sidebar>
 

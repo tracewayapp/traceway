@@ -340,6 +340,12 @@ const counted = (locator, count, label) =>
 const step = (name) => console.log("Checked", name);
 
 const desk = await session({ viewport: { width: 1440, height: 1000 } });
+const submitFilter = async (term) => {
+  const input = desk.locator("[role=combobox][aria-autocomplete=list]").first();
+  await input.click();
+  await input.pressSequentially(term);
+  await input.press("Enter");
+};
 
 // The sidebar leads to every page and marks the one that is open.
 await desk.goto(orgUrl(""));
@@ -365,8 +371,7 @@ const chips = desk.getByRole("group", { name: "Show one project" });
 const chip = (name) => chips.getByRole("button", { name });
 await desk.goto(orgUrl("/logs", { preset: "60m" }));
 await rows.first().waitFor();
-await desk.getByPlaceholder("Search the logs of every project...").fill(run);
-await desk.getByRole("button", { name: "Go", exact: true }).click();
+await submitFilter(run);
 await chip(`All projects ${LINES + 4}`).waitFor();
 await chip(`Shoply Storefront 2`).waitFor();
 await chip(`Backend API ${LINES + 1}`).waitFor();
@@ -384,9 +389,7 @@ await desk.reload();
 await counted(rows, 2, "log rows of the shop after a reload");
 await desk.goBack();
 await until(async () => (await rows.count()) > 2, "Back to show every project");
-await desk.getByRole("button", { name: "Level", exact: true }).click();
-await desk.getByRole("option", { name: "Error and worse" }).click();
-await desk.getByRole("button", { name: "Go", exact: true }).click();
+await submitFilter("level=ERROR");
 await counted(rows, 2, "failed log rows");
 await rows.filter({ hasText: `payment declined ${run}` }).click();
 const projectLogs = desk.getByRole("link", { name: "Open in Backend API" });
@@ -407,8 +410,7 @@ step("logs");
 const traces = desk.getByTestId("org-trace-row");
 await desk.goto(orgUrl("/traces", { preset: "60m" }));
 await titled(desk, "Traces");
-await desk.getByPlaceholder("Search by request name...").fill(run);
-await desk.getByRole("button", { name: "Go", exact: true }).click();
+await submitFilter(run);
 await counted(traces, 2, "traces across projects");
 assert.equal(await desk.getByLabel("Failed", { exact: true }).count(), 1);
 await shot(desk, "traces");
@@ -416,11 +418,7 @@ await chip("Traceway Monitoring").click();
 await counted(traces, 1, "traces through the orders service");
 await chip("All projects").click();
 await counted(traces, 2, "traces across projects again");
-await desk.getByRole("button", { name: "Several projects" }).click();
-const filters = desk.getByRole("dialog");
-await filters.getByRole("button", { name: "Projects" }).click();
-await desk.getByRole("option", { name: "Any number of projects" }).click();
-await filters.getByRole("button", { name: "Apply" }).click();
+await submitFilter("scope=all");
 await counted(traces, 3, "traces of any number of projects");
 await desk.getByRole("button", { name: "Duration", exact: true }).click();
 await until(
@@ -524,7 +522,7 @@ try {
   await desk.waitForURL((url) => url.pathname === "/dashboards");
   await desk.getByText(dashboardName).first().waitFor();
   await desk.goto(orgUrl("/dashboards"));
-  await desk.getByPlaceholder("Find a dashboard...").fill(run);
+  await submitFilter(run);
   const cards = desk.getByTestId("org-dashboard-card");
   await counted(cards, 1, "dashboards with the name of the run");
   await cards.getByText("Backend API").waitFor();
@@ -540,6 +538,8 @@ try {
   );
 }
 await desk.goto(orgUrl("/dashboards"));
+// The filter bar restores the search for the dashboard we just deleted.
+await desk.getByRole("button", { name: "Clear", exact: true }).first().click();
 await desk.getByTestId("org-dashboard-card").first().waitFor();
 assert.equal(
   await desk.getByText(dashboardName).count(),
@@ -616,6 +616,7 @@ await settingsShown(desk);
 assert.equal(new URL(desk.url()).searchParams.get("billing"), "success");
 await desk.goto(`${dashboard}/settings?projectId=${gateway.id}`);
 await settingsShown(desk);
+await desk.getByTestId("sidebar-version").waitFor();
 await desk.getByTestId("user-menu-trigger").click();
 await desk.getByTestId("user-menu").waitFor();
 assert.doesNotMatch(await desk.getByTestId("user-menu").innerText(), /v\d+\./);
@@ -690,6 +691,7 @@ await picker.getByTestId("project-picker-all-projects").tap();
 await phone.waitForURL((url) => url.pathname === "/organization");
 await drawer.waitFor({ state: "detached" });
 await phone.getByTestId("mobile-menu").tap();
+await drawer.getByTestId("sidebar-version").waitFor();
 await drawer.getByTestId("user-menu-trigger").tap();
 await phone.getByTestId("user-menu").waitFor();
 await shot(phone, "phone-account-menu");

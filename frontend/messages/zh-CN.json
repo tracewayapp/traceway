@@ -3487,6 +3487,8 @@
 	"shell_update_project": "更新项目",
 	"shell_updating": "正在更新...",
 	"shell_user_menu_aria": "{name} 的账户菜单",
+	"shell_version_label": "Traceway v{version}",
+	"shell_version_number": "v{version}",
 	"shell_view_not_available": "此项目类型不支持当前视图。",
 	"shell_warning_prefix": "警告：",
 	"slos_action_delete": "删除",

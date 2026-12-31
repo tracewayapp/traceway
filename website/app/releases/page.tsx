@@ -2,13 +2,15 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowLeft } from "lucide-react";
 import { Eyebrow } from "@/components/eyebrow";
+import { BlogFeedLinks } from "@/components/blog-feed-links";
 import { BlogPostList } from "@/components/blog-post-list";
 import { Holiday } from "@/components/holiday";
-import { getPostsByCategory } from "@/lib/blog";
+import { BLOG_SECTIONS, blogAlternates, getPostsByCategory } from "@/lib/blog";
 
 export const metadata: Metadata = {
+  alternates: blogAlternates("release"),
   title: "Releases · Traceway",
-  description: "Release notes and updates from the Traceway team.",
+  description: BLOG_SECTIONS.release.description,
 };
 
 export default function ReleasesIndex() {
@@ -26,7 +28,10 @@ export default function ReleasesIndex() {
           />
         </div>
         <div className="prose max-w-[960px]">
-          <Eyebrow>Releases</Eyebrow>
+          <div className="flex items-center gap-4">
+            <Eyebrow>Releases</Eyebrow>
+            <BlogFeedLinks category="release" />
+          </div>
           <h1 className="mt-4 mb-3">Releases & updates</h1>
           <div className="mb-12 flex flex-wrap items-center justify-between gap-4">
             <p style={{ color: "var(--fg-2)", margin: 0 }}>

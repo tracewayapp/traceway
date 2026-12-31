@@ -2,6 +2,12 @@
   Strict-Transport-Security: max-age=31536000; includeSubDomains
   X-Content-Type-Options: nosniff
 
+/*/rss.xml
+  Content-Type: application/rss+xml; charset=utf-8
+
+/*/atom.xml
+  Content-Type: application/atom+xml; charset=utf-8
+
 /_next/static/*
   Cache-Control: public, max-age=31536000, immutable
 

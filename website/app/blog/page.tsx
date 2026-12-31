@@ -2,17 +2,18 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { Eyebrow } from "@/components/eyebrow";
+import { BlogFeedLinks } from "@/components/blog-feed-links";
 import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogTopicFilter } from "@/components/blog-topic-filter";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { Holiday } from "@/components/holiday";
-import { BLOG_TOPICS, getPostsByCategory } from "@/lib/blog";
+import { BLOG_SECTIONS, BLOG_TOPICS, blogAlternates, getPostsByCategory } from "@/lib/blog";
 
 export const metadata: Metadata = {
+  alternates: blogAlternates("engineering"),
   title:
     "Engineering Blog · OpenTelemetry, AI SRE & Self-Hosted Observability · Traceway",
-  description:
-    "Deep dives, storage benchmarks, OpenTelemetry architecture guides, and practical tutorials from the Traceway engineering team.",
+  description: BLOG_SECTIONS.engineering.description,
 };
 
 export default function BlogIndex() {
@@ -32,7 +33,10 @@ export default function BlogIndex() {
             height={100}
             className="absolute right-0 top-0 hidden size-24 md:block"
           />
-          <Eyebrow>Blog</Eyebrow>
+          <div className="flex items-center gap-4">
+            <Eyebrow>Blog</Eyebrow>
+            <BlogFeedLinks category="engineering" />
+          </div>
           <h1 className="blog-index-title">Engineering</h1>
           <p className="blog-lead mb-10" style={{ marginTop: 0 }}>
             Deep dives, benchmarks, and practical OpenTelemetry engineering notes.

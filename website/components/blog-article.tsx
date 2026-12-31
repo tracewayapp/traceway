@@ -26,6 +26,7 @@ import { BlogPostCard } from "@/components/blog-post-card";
 import { BlogSubscribe } from "@/components/blog-subscribe";
 import { BlogToc } from "@/components/blog-toc";
 import {
+  SITE_URL,
   formatPostDate,
   getProductCtaForPost,
   postHref,
@@ -36,7 +37,6 @@ import { getPublicImageDimensions } from "@/lib/image-dimensions";
 import { rehypeBlogHeadings, type BlogHeading } from "@/lib/blog-headings";
 import { tracewayShiki } from "@/lib/shiki-theme";
 
-const SITE_URL = "https://tracewayapp.com";
 const MIN_TOC_HEADINGS = 3;
 
 export async function BlogArticle({

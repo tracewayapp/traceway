@@ -28,6 +28,6 @@ module.exports = {
     }
     return { loc: path, priority: 0.5, changefreq: "monthly" };
   },
-  exclude: ["/releases/*", "/giving/verify"],
+  exclude: ["/blog/*.xml", "/releases/*", "/giving/verify"],
   outDir: "./out",
 };

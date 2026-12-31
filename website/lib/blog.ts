@@ -6,9 +6,41 @@ import type { Metadata } from "next";
 import { SITE_OPEN_GRAPH } from "@/lib/share";
 
 const BLOG_DIR = path.join(process.cwd(), "content", "blog");
-const SITE_URL = "https://tracewayapp.com";
+export const SITE_URL = "https://tracewayapp.com";
 
-export type BlogCategory = "release" | "engineering";
+export const BLOG_SECTIONS = {
+  engineering: {
+    path: "/blog",
+    title: "Traceway Engineering Blog",
+    description:
+      "Deep dives, storage benchmarks, OpenTelemetry architecture guides, and practical tutorials from the Traceway engineering team.",
+  },
+  release: {
+    path: "/releases",
+    title: "Traceway Releases",
+    description: "Release notes and updates from the Traceway team.",
+  },
+};
+
+export type BlogCategory = keyof typeof BLOG_SECTIONS;
+
+export const FEED_TYPES = { rss: "application/rss+xml", atom: "application/atom+xml" };
+export type FeedFormat = keyof typeof FEED_TYPES;
+
+export function feedPath(category: BlogCategory, format: FeedFormat) {
+  return `${BLOG_SECTIONS[category].path}/${format}.xml`;
+}
+
+export function blogAlternates(category: BlogCategory, path = BLOG_SECTIONS[category].path) {
+  const { title } = BLOG_SECTIONS[category];
+  return {
+    canonical: `${SITE_URL}${path}`,
+    types: {
+      [FEED_TYPES.rss]: [{ url: feedPath(category, "rss"), title: `${title} (RSS)` }],
+      [FEED_TYPES.atom]: [{ url: feedPath(category, "atom"), title: `${title} (Atom)` }],
+    },
+  };
+}
 
 export const BLOG_TOPICS = [
   "OpenTelemetry",
@@ -141,17 +173,18 @@ function newestFirst(a: BlogPostMeta, b: BlogPostMeta): number {
   return a.slug.localeCompare(b.slug);
 }
 
-export function getAllPosts(): BlogPostMeta[] {
+export function getPostFiles(category: BlogCategory) {
   if (!fs.existsSync(BLOG_DIR)) return [];
   return fs
     .readdirSync(BLOG_DIR)
     .filter((filename) => filename.endsWith(".mdx"))
-    .map((filename) => readPostFile(filename).meta)
-    .sort(newestFirst);
+    .map(readPostFile)
+    .filter(({ meta }) => meta.category === category)
+    .sort((a, b) => newestFirst(a.meta, b.meta));
 }
 
 export function getPostsByCategory(category: BlogCategory): BlogPostMeta[] {
-  return getAllPosts().filter((p) => p.category === category);
+  return getPostFiles(category).map(({ meta }) => meta);
 }
 
 export function getPostsBySlugs(slugs: string[]): BlogPostMeta[] {
@@ -299,9 +332,7 @@ export function getPostBySlug(slug: string): BlogPost | null {
 }
 
 export function postHref(p: { slug: string; category: BlogCategory }): string {
-  return p.category === "engineering"
-    ? `/blog/${p.slug}`
-    : `/releases/${p.slug}`;
+  return `${BLOG_SECTIONS[p.category].path}/${p.slug}`;
 }
 
 export function postMetadata(post: BlogPost): Metadata {
@@ -322,7 +353,7 @@ export function postMetadata(post: BlogPost): Metadata {
   return {
     title,
     description,
-    alternates: { canonical: `${SITE_URL}${canonicalPath}` },
+    alternates: blogAlternates(post.category, canonicalPath),
     openGraph: {
       ...SITE_OPEN_GRAPH,
       url: `${SITE_URL}${canonicalPath}`,

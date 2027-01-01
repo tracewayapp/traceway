@@ -63,7 +63,7 @@ func newSetupApplyCmd() *cobra.Command {
 			"TRACEWAY_SOURCEMAP_TOKEN for browsers, TRACEWAY_UPLOAD_TOKEN otherwise; a public\n" +
 			"prefix such as VITE_ is refused), together with TRACEWAY_URL off Cloud (on\n" +
 			"Cloud a TRACEWAY_URL already in that file is reset to Cloud); otherwise it\n" +
-			"stays on the project's Connection page.\n\n" +
+			"stays on the project's SDK Setup page.\n\n" +
 			"envFormat \"connectionString\" (deprecated, from 1.x plans) writes a connection\n" +
 			"string instead of the token: envVar is set to <token>@<server>/api/report, on\n" +
 			"Cloud too, and no URL variable is written. An app that stays on\n" +

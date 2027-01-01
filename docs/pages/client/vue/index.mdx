@@ -44,7 +44,7 @@ app.mount("#app");
 VITE_TRACEWAY_TOKEN=YOUR_TOKEN
 ```
 
-The project's **Connection** page in Traceway shows the token. The SDK sends to Traceway Cloud; for a self-hosted server, also pass its address as `baseUrl: import.meta.env.VITE_TRACEWAY_URL`.
+The project's **SDK Setup** page in Traceway shows the token. The SDK sends to Traceway Cloud; for a self-hosted server, also pass its address as `baseUrl: import.meta.env.VITE_TRACEWAY_URL`.
 
 The plugin initializes the SDK once and installs `app.config.errorHandler`, so errors thrown in components, watchers and lifecycle hooks are captured along with uncaught errors and unhandled promise rejections. `app.use()` never throws: a build without its token mounts the app as usual, with the SDK off and one console warning that says what is missing.
 

@@ -5,6 +5,7 @@ import type { AgentConnection } from '$lib/utils/agent-connect';
 const get = vi.fn<(path: string) => Promise<AgentConnection[]>>();
 vi.mock('$lib/api', () => ({ api: { get: (path: string) => get(path) } }));
 
+import { codingAgents } from '$lib/state/coding-agents.svelte';
 import ConnectAgentBanner from './connect-agent-banner.svelte';
 
 const cursor: AgentConnection = {
@@ -16,37 +17,50 @@ const cursor: AgentConnection = {
 };
 
 beforeEach(() => {
-	localStorage.clear();
 	get.mockReset();
+	codingAgents.reset();
 });
 
 afterEach(cleanup);
 
-it('invites a user without agents and opens the setup steps on request', async () => {
+it('loads immediately after reset and ignores a late answer from the previous session', async () => {
+	const old = Promise.withResolvers<AgentConnection[]>();
+	const current = Promise.withResolvers<AgentConnection[]>();
+	get.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+	const staleRefresh = codingAgents.refresh();
+	codingAgents.reset();
+	render(ConnectAgentBanner);
+	expect(get).toHaveBeenCalledTimes(2);
+	old.resolve([cursor]);
+	await staleRefresh;
+	expect(codingAgents.connections).toEqual([]);
+	await codingAgents.refresh();
+	expect(get).toHaveBeenCalledTimes(2);
+	current.reject(new Error('offline'));
+	expect(await screen.findByRole('button', { name: 'Connect agent' })).toBeTruthy();
+	expect(screen.queryByText(/Cursor/)).toBeNull();
+});
+
+it('invites a user without agents and opens the Coding Agents popup', async () => {
 	get.mockResolvedValue([]);
 	render(ConnectAgentBanner);
 	expect(await screen.findByText("Haven't connected your coding agent yet?")).toBeTruthy();
-	expect(screen.queryByRole('button', { name: 'Coding tool' })).toBeNull();
-
+	expect(codingAgents.open).toBe(false);
 	await fireEvent.click(screen.getByRole('button', { name: 'Connect agent' }));
-	expect(await screen.findByRole('button', { name: 'Coding tool' })).toBeTruthy();
-	expect(screen.getByRole('alertdialog', { name: 'Connect your coding agent' })).toBeTruthy();
-
-	await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-	// Bits UI restores scrolling on a timer that needs the test document.
-	await waitFor(() => expect(document.body.style.overflow).toBe(''));
+	await waitFor(() => expect(codingAgents.open).toBe(true));
 });
 
 it('turns into a quiet confirmation once an agent is connected', async () => {
 	get.mockResolvedValue([cursor]);
 	render(ConnectAgentBanner);
-	expect(await screen.findByText('Connected: Cursor.')).toBeTruthy();
-	expect(screen.getByRole('button', { name: 'Connect another tool' })).toBeTruthy();
+	expect(await screen.findByText('Signed in with Cursor.')).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Manage connections' })).toBeTruthy();
 	expect(screen.queryByText("Haven't connected your coding agent yet?")).toBeNull();
 });
 
-it('shows the invitation when the connection list cannot be read', async () => {
+it('keeps setup reachable when the connection list cannot be read', async () => {
 	get.mockRejectedValue(new Error('offline'));
 	render(ConnectAgentBanner);
 	expect(await screen.findByRole('button', { name: 'Connect agent' })).toBeTruthy();
+	expect(screen.getByRole('status').textContent).toContain('Can’t check the connection');
 });

@@ -4,7 +4,7 @@
 
 - An **organization** owns projects, dashboards, teams, schedules, escalation policies and status pages. A user can belong to several organizations with a separate role in each.
 - Each **project** belongs to one organization. Members can read all of its projects. To switch projects or create one, open the project picker at the top of the sidebar. **New Project** requires an organization role of `user`, `admin` or `owner`.
-- **Frameworks**: a backend project is always **OpenTelemetry**, whatever the language. Browser projects are React, Svelte, Vue.js or jQuery, and mobile projects are Flutter, React Native, Android or iOS. Browser and mobile projects get a smaller sidebar with no endpoints, tasks, profiles, AI traces or monitors. They have Issues, Sessions, Traces, Logs, Metrics (their dashboards), SLOs, Alerts, On-Call, Connection and Data Collection, and browser projects also have Visitor Paths.
+- **Frameworks**: a backend project is always **OpenTelemetry**, whatever the language. Browser projects are React, Svelte, Vue.js or jQuery, and mobile projects are Flutter, React Native, Android or iOS. Browser and mobile projects get a smaller sidebar with no endpoints, tasks, profiles, AI traces or monitors. They have Issues, Sessions, Traces, Logs, Metrics (their dashboards), SLOs, Alerts, On-Call, SDK Setup and Data Collection, and browser projects also have Visitor Paths.
 - Start with one backend project for APIs, workers, scheduled jobs, AI calls and host metrics. Give each service a distinct `service.name`. Create one project per deployed browser app and independently released mobile app. Use separate organizations when groups must have different read access.
 
 ## Roles
@@ -28,7 +28,7 @@ Open **Dashboard** in the project sidebar for a summary of the last 24 hours.
 - **Endpoints** (backend projects): the worst endpoints by impact over 24 hours (Good ones hidden), with Calls, Typical (P50), Slow (P95) and Impact.
 - **Browser and mobile projects** show sessions, the share without errors, errors and recent sessions. The performance tile shows p75 Largest Contentful Paint for browsers or p75 cold start time for Flutter, Android and iOS. The React Native SDK doesn't report cold start time.
 - **Issues**: the 10 latest issues in 24 hours, messages excluded.
-- **Connect Your Application** appears for projects with no data during the organization's first 72 hours. After sending data, select **Check Again**. The steps remain available under **Connection**.
+- **Connect Your Application** appears for projects with no data during the organization's first 72 hours. After sending data, select **Check Again**. The steps remain available under **SDK Setup**.
 
 For the first project, choose **Set Up Projects** on the empty dashboard (`/setup`). To add projects to an existing organization, use `/setup?mode=add` or **Add Projects with Your Agent** on `/organization/projects`. Setup links include `organizationId` when an organization is already selected.
 
@@ -58,9 +58,15 @@ Select **Overview** under the organization name in the project picker. It appear
 
 After seven days without host metrics the server list disappears. Organizations with only browser or mobile projects have neither **Servers** nor **Monitors**.
 
-## Connection (`/connection`)
+## Coding Agents
 
-Choose how to connect the current project.
+Open **Coding Agents** at the top of the project or organization sidebar to connect an agent or manage existing logins. The default is **All folders · Read only**. Under **Advanced**, **Only in one code folder** sets a default project with `?project=<project-id>`. The agent can still read every project the account can access.
+
+Each login has its own row. When names repeat, check the short ID and last sign-in or refresh time before choosing **Remove**. Removal signs out that login and leaves the server in the agent’s settings. Tokens issued before the upgrade may work for up to 15 more minutes.
+
+## SDK Setup (`/connection`)
+
+Choose how to send telemetry from your application to the current project.
 
 <!-- cli -->
 - **AI** provides a setup prompt and the command `npx skills add tracewayapp/skills --all` to install the `traceway-setup` skill.
@@ -71,7 +77,7 @@ Choose how to connect the current project.
 
 Use the bundler's public prefix for browser variables, `--dart-define-from-file` for Flutter, `local.properties` and `buildConfigField` for Android, or `Traceway.xcconfig` and `Info.plist` for iOS. Expo uses `EXPO_PUBLIC_` in `.env.local`. React Native replay requires a rebuilt app and, with Expo, a development build.
 
-For source maps, open **Connection > Manual**. Select **Node.js** in an OpenTelemetry project to reveal **Source Map Upload**. Browser and React Native projects show that card directly. Flutter, Android and iOS use **Symbol Upload**.
+For source maps, open **SDK Setup > Manual**. Select **Node.js** in an OpenTelemetry project to reveal **Source Map Upload**. Browser and React Native projects show that card directly. Flutter, Android and iOS use **Symbol Upload**.
 
 New browser, Flutter, Android and iOS projects already have an upload token. If the project has none, select **Generate Upload Token**. Store it in CI. Regenerating it invalidates the previous one. Read-only members cannot see or generate it.
 
@@ -127,4 +133,4 @@ Agents can only access specific routes. Owners and admins can look up members to
 | Task | CLI | MCP tool |
 |---|---|---|
 | List projects | `traceway projects list` | `list_projects` |
-| Pick the current project | `traceway projects use <id>` | the `project_id` param on any tool |
+| Pick the current project | `traceway projects use <id>` | Pass `project_id` on a project-scoped tool to override the default |

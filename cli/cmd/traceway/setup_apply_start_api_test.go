@@ -93,7 +93,7 @@ func TestSetupApplyWritesUploadTokensWhenThePlanAsks(t *testing.T) {
 		}
 	}
 
-	if !strings.Contains(stdout.String(), "UPLOAD TOKEN") || !strings.Contains(stdout.String(), "on the Connection page") {
+	if !strings.Contains(stdout.String(), "UPLOAD TOKEN") || !strings.Contains(stdout.String(), "on the SDK Setup page") {
 		t.Errorf("table should say where the web upload token is: %s", stdout.String())
 	}
 	// The plan decides whether a release build needs the upload token; one it did not ask for is not pushed.

@@ -96,7 +96,10 @@ func (r *refreshTokenRepository) MarkUsedIfUnused(ex lit.Executor, token string,
 	return res.RowsAffected()
 }
 
-func (r *refreshTokenRepository) RevokeFamily(ex lit.Executor, familyId string) error {
+func (r *refreshTokenRepository) RevokeFamily(tx *sql.Tx, familyId string) error {
+	if err := db.LockRefreshTokenFamily(tx, familyId); err != nil {
+		return err
+	}
 	query, args, err := lit.ParseNamedQuery(
 		db.Driver,
 		"UPDATE refresh_tokens SET revoked = :revoked WHERE family_id = :family",
@@ -105,8 +108,49 @@ func (r *refreshTokenRepository) RevokeFamily(ex lit.Executor, familyId string) 
 	if err != nil {
 		return err
 	}
-	_, err = ex.Exec(query, args...)
+	_, err = tx.Exec(query, args...)
 	return err
+}
+
+// RevokeFamilyOfUser signs one connection out and reports whether there was
+// one: an id that is unknown, already revoked or another user's changes nothing.
+func (r *refreshTokenRepository) RevokeFamilyOfUser(tx *sql.Tx, familyId string, userId int) (bool, error) {
+	if err := db.LockRefreshTokenFamily(tx, familyId); err != nil {
+		return false, err
+	}
+	query, args, err := lit.ParseNamedQuery(
+		db.Driver,
+		"UPDATE refresh_tokens SET revoked = :revoked WHERE family_id = :family AND user_id = :user_id AND revoked = :active",
+		lit.P{"revoked": true, "family": familyId, "user_id": userId, "active": false},
+	)
+	if err != nil {
+		return false, err
+	}
+	res, err := tx.Exec(query, args...)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	return affected > 0, err
+}
+
+// IsFamilyLive reports whether a family still has a token that was not revoked.
+// Revoked rows are pruned, so a family without rows counts as revoked.
+func (r *refreshTokenRepository) IsFamilyLive(ex lit.Executor, familyId string) (bool, error) {
+	query, args, err := lit.ParseNamedQuery(
+		db.Driver,
+		"SELECT 1 FROM refresh_tokens WHERE family_id = :family AND revoked = :active LIMIT 1",
+		lit.P{"family": familyId, "active": false},
+	)
+	if err != nil {
+		return false, err
+	}
+	var one int
+	err = ex.QueryRow(query, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
 }
 
 // ListActiveByUser returns one row per family whose current token can still be redeemed. A

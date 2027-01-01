@@ -35,7 +35,7 @@ init({ token: import.meta.env.VITE_TRACEWAY_TOKEN, jQuery: $ });
 VITE_TRACEWAY_TOKEN=YOUR_TOKEN
 ```
 
-The project's **Connection** page in Traceway shows the token. The SDK sends to Traceway Cloud; for a self-hosted server, add its address as `baseUrl: import.meta.env.VITE_TRACEWAY_URL`.
+The project's **SDK Setup** page in Traceway shows the token. The SDK sends to Traceway Cloud; for a self-hosted server, add its address as `baseUrl: import.meta.env.VITE_TRACEWAY_URL`.
 
 The `ajaxError` handler binds to the `jQuery` option. Without it, it binds to `window.jQuery`, or to `window.$` when that has `$.ajax`, which is where a `<script>` tag puts jQuery. A bundled jQuery never lands on `window`, so pass it. When there is neither, `init()` warns once: `Traceway: jQuery was not found on window, so failed $.ajax calls are not reported. Pass it as the jQuery option: init({ token, jQuery: $ })`. The rest of the SDK works either way.
 

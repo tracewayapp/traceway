@@ -43,3 +43,10 @@ func LockSdkConfigProject(tx *sql.Tx, projectId uuid.UUID) error {
 	var id uuid.UUID
 	return tx.QueryRow("SELECT id FROM projects WHERE id = $1 FOR UPDATE", projectId).Scan(&id)
 }
+
+// A revoking UPDATE that waits on the old token cannot see a successor
+// inserted during that wait. Lock the family before either writer's statement.
+func LockRefreshTokenFamily(tx *sql.Tx, familyId string) error {
+	_, err := tx.Exec("SELECT pg_advisory_xact_lock(824739, hashtext($1))", familyId)
+	return err
+}

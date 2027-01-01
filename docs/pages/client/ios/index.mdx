@@ -67,7 +67,7 @@ The package brings in `opentelemetry-swift-core`, `opentelemetry-swift` and `swi
 
 ## Quick start
 
-Start the SDK as early as possible, so it is installed before any code that might crash, with your project's token from the project's **Connection** page. Keep the token out of the source: put it in an `.xcconfig` file, set as the app target's configuration file (or `#include` it from yours), and keep it out of version control:
+Start the SDK as early as possible, so it is installed before any code that might crash, with your project's token from the project's **SDK Setup** page. Keep the token out of the source: put it in an `.xcconfig` file, set as the app target's configuration file (or `#include` it from yours), and keep it out of version control:
 
 ```ini
 // Traceway.xcconfig. "//" starts a comment here, so a URL is written as https:/$()/host.
@@ -670,7 +670,7 @@ The SDK ships an uploader script, `Scripts/upload_symbols.sh`. A crash resolves 
    TRACEWAY_UPLOAD_TOKEN = YOUR_UPLOAD_TOKEN
    ```
 
-   Xcode hands build settings to scripts as environment variables (scheme environment variables do not reach build phases). The upload token is your project's **upload token** from the Connection page (Symbol Upload), the same one used for JavaScript source maps; `traceway setup` creates it. It is **not** the project token you pass to `Traceway.initialize`, and `Info.plist` does not reference it, so it never reaches the app. A self-hosted server's `TRACEWAY_URL` is read too; without it, or with a blank one, the script uploads to Traceway Cloud.
+   Xcode hands build settings to scripts as environment variables (scheme environment variables do not reach build phases). The upload token is your project's **upload token** from the SDK Setup page (Symbol Upload), the same one used for JavaScript source maps; `traceway setup` creates it. It is **not** the project token you pass to `Traceway.initialize`, and `Info.plist` does not reference it, so it never reaches the app. A self-hosted server's `TRACEWAY_URL` is read too; without it, or with a blank one, the script uploads to Traceway Cloud.
 
 4. **Debug builds have no dSYM** (Debug Information Format is `DWARF`), and the script skips any build that is not Release. To symbolicate the crashes and hangs of Debug builds too, set Debug Information Format to **DWARF with dSYM File** for Debug and `TRACEWAY_UPLOAD_DEBUG = YES`.
 

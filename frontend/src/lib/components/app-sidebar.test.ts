@@ -9,6 +9,7 @@ vi.mock('$lib/api', () => ({
 }));
 
 import { page } from '$app/state';
+import { api } from '$lib/api';
 import AppSidebar from '../../test/app-sidebar.svelte';
 
 beforeEach(() => {
@@ -91,4 +92,57 @@ it('moves the focus to the current sub-page from the keyboard and back with Esca
 	await fireEvent.keyDown(document.activeElement!, { key: 'Escape' });
 	expect(document.activeElement).toBe(icon('alerts'));
 	await waitFor(() => expect(screen.queryByTestId('sidebar-flyout-alerts')).toBeNull());
+});
+
+const agentLogos = () =>
+	within(screen.getByTestId('coding-agents-button'))
+		.queryAllByTestId(/^coding-agents-logo-/)
+		.map((logo) => logo.dataset.testid?.replace('coding-agents-logo-', ''));
+
+it.each([true, false])(
+	'keeps Coding Agents above the first menu item and opens it there (expanded: %s)',
+	async (open) => {
+		render(AppSidebar, { open });
+		const button = screen.getByTestId('coding-agents-button');
+		const group = button.closest('[data-sidebar="group"]');
+		expect(group?.previousElementSibling).toBeNull();
+		expect(group?.nextElementSibling?.contains(icon('dashboard'))).toBe(true);
+		await waitFor(() => expect(button.ariaLabel).toBe('Coding Agents: not connected'));
+
+		await fireEvent.click(button);
+		expect(await screen.findByTestId('coding-agents-panel')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		await waitFor(() => expect(screen.queryByTestId('coding-agents-panel')).toBeNull());
+	}
+);
+
+it('shows example logos until an agent is connected, then only the connected ones', async () => {
+	const { unmount } = render(AppSidebar, { open: true });
+	expect(agentLogos()).toEqual([]);
+	await waitFor(() => expect(agentLogos()).toEqual(['claude-code', 'codex', 'cursor']));
+	unmount();
+
+	const connection = {
+		clientId: 'c',
+		scope: 'traceway:read',
+		lastActiveAt: '2026-12-31T10:00:00Z'
+	};
+	vi.mocked(api.get).mockImplementation(async (path: string) =>
+		path === '/me/agent-connections'
+			? [
+					{ ...connection, id: '1', clientName: 'Cursor' },
+					{ ...connection, id: '2', clientName: 'Cursor' },
+					{ ...connection, id: '3', clientName: 'Claude Code (traceway)' }
+				]
+			: {}
+	);
+	render(AppSidebar, { open: true });
+	await waitFor(() => expect(agentLogos()).toEqual(['cursor', 'claude-code']));
+	expect(screen.getByTestId('coding-agents-button').ariaLabel).toBe('Coding Agents: connected');
+	vi.mocked(api.get).mockImplementation(async () => ({}));
+});
+
+it('names the page with the token and install steps SDK Setup', () => {
+	render(AppSidebar, { open: true });
+	expect(screen.getByTestId('sidebar-item-connection').textContent?.trim()).toBe('SDK Setup');
 });

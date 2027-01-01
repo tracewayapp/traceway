@@ -93,7 +93,7 @@ The package identity is `traceway-ios` and the product is `Traceway`, so the tar
 
 ## Initialize
 
-Call `Traceway.initialize` as early as possible: in the `App` initializer (SwiftUI) or `application(_:didFinishLaunchingWithOptions:)` (UIKit). This is the snippet the project's Connection page shows:
+Call `Traceway.initialize` as early as possible: in the `App` initializer (SwiftUI) or `application(_:didFinishLaunchingWithOptions:)` (UIKit). This is the snippet the project's SDK Setup page shows:
 
 ```swift
 import SwiftUI
@@ -145,7 +145,7 @@ func application(
 
 ### Where the token comes from
 
-Never commit the token as a literal. The Connection page and `traceway setup` use the same wiring. When the app already keeps its secrets in a gitignored `.xcconfig` that its configuration file `#include?`s (for example `Config/Secrets.xcconfig`), use that file as the plan's `envFile` instead of adding a `Traceway.xcconfig`: no new `.gitignore` line or include is needed.
+Never commit the token as a literal. The SDK Setup page and `traceway setup` use the same wiring. When the app already keeps its secrets in a gitignored `.xcconfig` that its configuration file `#include?`s (for example `Config/Secrets.xcconfig`), use that file as the plan's `envFile` instead of adding a `Traceway.xcconfig`: no new `.gitignore` line or include is needed.
 
 1. `Traceway.xcconfig`, kept out of version control. Set it as the app target's configuration file in the project's Info tab, or include it from the configuration file the app already uses (`#include? "Traceway.xcconfig"` does not fail when the file is missing, for example on a fresh clone):
 
@@ -174,7 +174,7 @@ The setup plan entry for an iOS app (SKILL.md Step 3):
  "envFile": "ios/Traceway.xcconfig", "envVar": "TRACEWAY_TOKEN"}
 ```
 
-The CLI (and the skill's wait script) writes `TRACEWAY_TOKEN` there. On a server other than Traceway Cloud it also writes `TRACEWAY_URL` (or the plan's `urlEnvVar`), stored as `https:/$()/host`. It creates the file's directory when it is missing. It does not edit `Info.plist` or the Xcode project: add the two keys and the configuration file reference yourself. The project's upload token for dSYMs is written only when the plan names `uploadTokenEnvFile` or `uploadTokenEnvVar` (default variable `TRACEWAY_UPLOAD_TOKEN`); otherwise it stays on the project's Connection page (see "Symbol upload"). Confirm the `.xcconfig` is gitignored before the plan is submitted.
+The CLI (and the skill's wait script) writes `TRACEWAY_TOKEN` there. On a server other than Traceway Cloud it also writes `TRACEWAY_URL` (or the plan's `urlEnvVar`), stored as `https:/$()/host`. It creates the file's directory when it is missing. It does not edit `Info.plist` or the Xcode project: add the two keys and the configuration file reference yourself. The project's upload token for dSYMs is written only when the plan names `uploadTokenEnvFile` or `uploadTokenEnvVar` (default variable `TRACEWAY_UPLOAD_TOKEN`); otherwise it stays on the project's SDK Setup page (see "Symbol upload"). Confirm the `.xcconfig` is gitignored before the plan is submitted.
 
 ### Upgrading from 2.0
 
@@ -355,7 +355,7 @@ The shared `url` gets `/v1/logs`, `/v1/traces` and `/v1/metrics` appended. `logs
 
 Release stacks arrive as binary image UUIDs and offsets. They stay unreadable until the build's **dSYMs** are uploaded; the server then symbolicates crashes, `NativeCrash` and `AppHang` stacks against them. Upload them for every release build: a crash only resolves against the exact build it came from.
 
-- **Upload token.** Uploads use the project's upload token (Connection page, Symbol Upload), not the project token. `traceway setup` creates it with the project. Keep it in the gitignored `Traceway.xcconfig` (the plan's `uploadTokenEnvFile` can write it there) or a CI secret; never in a committed `.xcconfig`. A `readonly` member cannot see it.
+- **Upload token.** Uploads use the project's upload token (SDK Setup page, Symbol Upload), not the project token. `traceway setup` creates it with the project. Keep it in the gitignored `Traceway.xcconfig` (the plan's `uploadTokenEnvFile` can write it there) or a CI secret; never in a committed `.xcconfig`. A `readonly` member cannot see it.
 - **The uploader** is `Scripts/upload_symbols.sh` in the SDK package. It reads `TRACEWAY_UPLOAD_TOKEN` and `TRACEWAY_URL` (unset or blank is `https://cloud.tracewayapp.com`, so set it only for a self-hosted server), finds `*.dSYM/Contents/Resources/DWARF/*` under `DWARF_DSYM_FOLDER_PATH` (or `--dsym-dir`) and posts each file. It skips builds that are not Release (unless `TRACEWAY_UPLOAD_DEBUG = YES`) and never fails a build: no token, no dSYM or a failed upload (with its HTTP status) are Xcode warnings (`warning: traceway: …`). `--dry-run` lists what it would send.
 
 From Xcode, add a **Run Script** build phase, last in the app target's Build Phases, that runs the script from the package checkout:

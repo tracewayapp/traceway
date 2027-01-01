@@ -6,6 +6,7 @@
 	import './layout.css';
 	import { goto, afterNavigate } from '$app/navigation';
 	import { authState } from '$lib/state/auth.svelte';
+	import { codingAgents } from '$lib/state/coding-agents.svelte';
 	import { projectsState, isProjectViewAvailable, type Project } from '$lib/state/projects.svelte';
 	import EmptyState from '$lib/components/traceway/empty-state.svelte';
 	import { themeState, initTheme, toggleTheme } from '$lib/state/theme.svelte';
@@ -328,6 +329,11 @@
 				keepFocus: true
 			});
 		}
+	});
+
+	// Setup pages share the connection list even when the sidebar is absent.
+	$effect.pre(() => {
+		if (authState.token) return () => codingAgents.reset();
 	});
 
 	$effect(() => {

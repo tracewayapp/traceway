@@ -228,7 +228,7 @@ func TestRefreshTokenRepository_PruneExpired(t *testing.T) {
 	if _, err := transactional.RefreshTokenRepository.MarkUsedIfUnused(db.DB, "twr_old_used", time.Now().Add(-31*24*time.Hour)); err != nil {
 		t.Fatalf("mark used: %v", err)
 	}
-	if err := transactional.RefreshTokenRepository.RevokeFamily(db.DB, "fam-dead"); err != nil {
+	if err := RevokeByToken(t.Context(), "twr_revoked"); err != nil {
 		t.Fatalf("revoke family: %v", err)
 	}
 

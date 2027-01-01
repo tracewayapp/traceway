@@ -90,7 +90,7 @@ export const STACK_FAQ: FaqEntry[] = [
   },
   {
     q: "How do I set up error tracking?",
-    a: "Create a project in Traceway and copy its token from the Connection page. Point your backend's OpenTelemetry exporter at Traceway with that token, and add the Traceway SDK to your browser or mobile app. The traceway-setup skill can do both from your coding agent and check that the first errors arrive.",
+    a: "Create a project in Traceway and copy its token from the SDK Setup page. Point your backend's OpenTelemetry exporter at Traceway with that token, and add the Traceway SDK to your browser or mobile app. The traceway-setup skill can do both from your coding agent and check that the first errors arrive.",
   },
   {
     q: "Is Traceway free to self-host?",

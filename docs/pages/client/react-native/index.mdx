@@ -54,7 +54,7 @@ android {
 
 ## Quick start
 
-Copy the project token from **Connection** and pass it to `TracewayProvider`. The provider starts the SDK before rendering its children and reports errors they throw during rendering.
+Copy the project token from **SDK Setup** and pass it to `TracewayProvider`. The provider starts the SDK before rendering its children and reports errors they throw during rendering.
 
 ```tsx
 import { TracewayProvider } from "@tracewayapp/react-native";
@@ -457,7 +457,7 @@ Debug builds already show readable stacks. Release builds point to a minified bu
 
 ### Get the upload token
 
-Open **Connection > Manual > Source Map Upload**. Select **Generate Upload Token** if the project doesn't have one yet. You need project write access. Keep the upload token in CI and use the separate project token in the app.
+Open **SDK Setup > Manual > Source Map Upload**. Select **Generate Upload Token** if the project doesn't have one yet. You need project write access. Keep the upload token in CI and use the separate project token in the app.
 
 ### Emit the source map
 

@@ -113,6 +113,15 @@ func AuthenticateBearer(ctx context.Context, tokenString string) (*BearerIdentit
 	if err != nil {
 		return nil, ErrInvalidBearer
 	}
+	if claims.FamilyId != "" {
+		live, err := transactional.RefreshTokenRepository.IsFamilyLive(db.BindContext(ctx, db.DB), claims.FamilyId)
+		if err != nil {
+			return nil, err
+		}
+		if !live {
+			return nil, ErrInvalidBearer
+		}
+	}
 	identity := &BearerIdentity{UserId: claims.UserId, Email: claims.Email, CredentialKind: CredentialSession}
 	if claims.ExpiresAt != nil {
 		identity.Expires = claims.ExpiresAt.Time

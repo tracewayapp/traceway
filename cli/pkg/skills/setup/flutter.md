@@ -21,7 +21,7 @@ Requirements: Flutter 3.38.1 or later (Dart 3.10). No Gradle or CocoaPods change
 
 ## Initialize
 
-Wrap the app in `Traceway.run` in `main()` and attach the navigator observer. This is the code the project's Connection page shows:
+Wrap the app in `Traceway.run` in `main()` and attach the navigator observer. This is the code the project's SDK Setup page shows:
 
 ```dart
 import 'package:flutter/material.dart';
@@ -59,7 +59,7 @@ class MyApp extends StatelessWidget {
 
 ### Where the token comes from
 
-The project token is on the project's **Connection** page. The dashboard and `traceway setup` put it in a `.env` file at the Flutter app root (next to `pubspec.yaml`), which the build turns into compile-time constants:
+The project token is on the project's **SDK Setup** page. The dashboard and `traceway setup` put it in a `.env` file at the Flutter app root (next to `pubspec.yaml`), which the build turns into compile-time constants:
 
 ```ini
 TRACEWAY_TOKEN=YOUR_TOKEN
@@ -85,7 +85,7 @@ The `traceway setup` plan entry for a Flutter app:
 ```
 
 - The apply step writes `TRACEWAY_TOKEN` into that file and, off Cloud, also `TRACEWAY_URL` (the URL variable defaults to `envVar` with `TOKEN` replaced by `URL`; `urlEnvVar` names another one).
-- The project also gets a symbol upload token. It is written only when the plan names `uploadTokenEnvFile` or `uploadTokenEnvVar` (default variable `TRACEWAY_UPLOAD_TOKEN`, plus `TRACEWAY_URL` off Cloud). Give it its own gitignored file, `"uploadTokenEnvFile": "app/.env.symbols"`, or leave it on the Connection page for a CI secret. Do not name only `uploadTokenEnvVar`: the token then goes into `envFile`, the file the build compiles in with `--dart-define-from-file`.
+- The project also gets a symbol upload token. It is written only when the plan names `uploadTokenEnvFile` or `uploadTokenEnvVar` (default variable `TRACEWAY_UPLOAD_TOKEN`, plus `TRACEWAY_URL` off Cloud). Give it its own gitignored file, `"uploadTokenEnvFile": "app/.env.symbols"`, or leave it on the SDK Setup page for a CI secret. Do not name only `uploadTokenEnvVar`: the token then goes into `envFile`, the file the build compiles in with `--dart-define-from-file`.
 - Plan an upload token only when the release build is obfuscated (see "Symbol upload").
 
 ### Upgrading from 2.0
@@ -318,7 +318,7 @@ Traceway.run(
 A plain `flutter build --release` keeps readable stack traces (function names and `file:line`), and nothing needs uploading. Symbol upload is needed only when the release build passes `--obfuscate` and/or `--split-debug-info=<dir>`: traces then arrive as bare offsets until Traceway resolves them from the build's `.symbols` files.
 
 1. **Check the build.** Read the `flutter build` commands in CI (`.github/`), `fastlane/`, a `Makefile` or scripts, and ask the user how they build releases. Without either flag, skip this section.
-2. **Use the upload token**, not the project token. It is on the project's Connection page under **Symbol Upload** (or written by `traceway setup` when the plan asks, see "Where the token comes from"). It is a CI secret, never committed and never compiled into the app.
+2. **Use the upload token**, not the project token. It is on the project's SDK Setup page under **Symbol Upload** (or written by `traceway setup` when the plan asks, see "Where the token comes from"). It is a CI secret, never committed and never compiled into the app.
 3. **Configure the uploader once.** On a self-hosted server, add the URL to `pubspec.yaml` (Cloud is the default):
 
    ```yaml

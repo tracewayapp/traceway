@@ -40,7 +40,7 @@ func (c *wellKnownController) ProtectedResource(ctx *gin.Context) {
 func (c *wellKnownController) ProtectedResourceMCP(ctx *gin.Context) {
 	issuer := authserver.IssuerBaseURLFromRequest(ctx)
 	ctx.JSON(http.StatusOK, gin.H{
-		"resource":              issuer + mcpmount.Path,
+		"resource":              issuer + mcpmount.ResourcePath(mcpmount.Path, ctx.Query("project")),
 		"authorization_servers": []string{issuer},
 		"scopes_supported":      []string{models.ScopeRead},
 	})
@@ -49,7 +49,7 @@ func (c *wellKnownController) ProtectedResourceMCP(ctx *gin.Context) {
 func (c *wellKnownController) ProtectedResourceMCPWrite(ctx *gin.Context) {
 	issuer := authserver.IssuerBaseURLFromRequest(ctx)
 	ctx.JSON(http.StatusOK, gin.H{
-		"resource":              issuer + mcpmount.WritePath,
+		"resource":              issuer + mcpmount.ResourcePath(mcpmount.WritePath, ctx.Query("project")),
 		"authorization_servers": []string{issuer},
 		"scopes_supported":      []string{models.ScopeWrite},
 	})

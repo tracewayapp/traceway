@@ -555,7 +555,7 @@ func renderSetupApplySummary(out io.Writer, mode output.Mode, summaries []setupA
 		if s.UploadTokenEnvFile != "" {
 			upload = fmt.Sprintf("%s (%s: %s)", s.UploadTokenEnvFile, s.UploadTokenEnvVar, s.UploadTokenResult)
 		} else if s.HasUploadToken {
-			upload = "on the Connection page"
+			upload = "on the SDK Setup page"
 		}
 		_, _ = fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, s.Framework, s.Status, env, upload, s.DashboardURL)
 	}

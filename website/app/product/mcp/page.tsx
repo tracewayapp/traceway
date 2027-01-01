@@ -10,6 +10,7 @@ import { AuroraBackground } from "@/components/aurora-background";
 import { CopyCommand } from "@/components/copy-command";
 import { TopShade } from "@/components/band-decor";
 import { ReplacesLine } from "@/components/home-variants/kit";
+import { claudeCodeCommands } from "@/lib/agent-tools";
 import { CLOUD_REGISTER_URL } from "@/lib/home-facts";
 import { McpHeroTerminal } from "@/components/proposals/mcp/mcp-hero-terminal";
 import { McpDiagram } from "@/components/proposals/mcp/mcp-diagram";
@@ -22,11 +23,9 @@ import { McpCloud } from "@/components/proposals/mcp/mcp-cloud";
 export const metadata: Metadata = {
   title: "MCP Server · Traceway",
   description:
-    "Traceway speaks the Model Context Protocol. Point Claude Code, Claude Desktop, Cursor, or any MCP client at your instance and it investigates your production exceptions, logs, latency, and metrics, with OAuth login built in.",
+    "Traceway speaks the Model Context Protocol. Point Claude Code, Claude Desktop, Cursor, or another compatible MCP client at your instance and it investigates your production exceptions, logs, latency, and metrics, with OAuth login built in.",
 };
 
-const ADD_COMMAND =
-  "claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp";
 const MCP_DOCS = "https://docs.tracewayapp.com/learn/mcp";
 
 export default function McpPage() {
@@ -51,11 +50,20 @@ export default function McpPage() {
                 queries your exceptions, logs, traces and metrics directly.
               </p>
               <div className="mt-8">
+                <p className="mb-2 text-sm text-fg-1">
+                  New Claude Code setup · All folders · Read only
+                </p>
                 <CopyCommand
-                  size="lg"
-                  className="w-full max-w-[560px]"
-                  command={ADD_COMMAND}
+                  wrap
+                  className="w-full max-w-[560px] max-sm:gap-2 max-sm:pl-2"
+                  command={claudeCodeCommands().connect}
                 />
+                <Link
+                  href="https://docs.tracewayapp.com/learn/ai-agents#reconnect-an-agent"
+                  className="mt-2 inline-flex text-sm text-a2 hover:underline"
+                >
+                  Already added Traceway? Sign in again
+                </Link>
               </div>
               <div className="hero-cta-row">
                 <Link href={CLOUD_REGISTER_URL} className="btn btn-accent">
@@ -130,7 +138,7 @@ export default function McpPage() {
                 },
                 {
                   q: "Do I have to paste an API token?",
-                  a: "No. The client registers itself and you approve it in a browser on any device. In Claude Code, claude mcp login traceway --no-browser prints the link and takes the redirect URL back. CI jobs and clients without OAuth can send a personal access token in the Authorization header instead.",
+                  a: "No. The client can register itself and open the approval page in your browser. To approve on a different device with Claude Code, claude mcp login traceway --no-browser prints the link and takes the redirect URL back. CI jobs and clients without OAuth can send a personal access token in the Authorization header instead.",
                 },
                 {
                   q: "Can I run the server locally instead?",
@@ -146,7 +154,7 @@ export default function McpPage() {
                 },
                 {
                   q: "Which clients are supported?",
-                  a: "Any MCP client that speaks streamable HTTP or stdio: Claude Code, Claude Desktop, Cursor, Codex, the MCP Inspector and more.",
+                  a: "Claude Code, Claude Desktop, Cursor, Codex, VS Code and OpenCode support remote MCP. Browser sign-in needs Streamable HTTP and OAuth with dynamic client registration or a registered client ID. Clients that support stdio can run traceway mcp locally.",
                 },
               ]}
             />

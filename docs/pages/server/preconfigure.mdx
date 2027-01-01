@@ -218,7 +218,7 @@ Optional. Projects can also be created later in the dashboard.
 | `name` | Required. Letters, numbers, spaces, hyphens and underscores, up to 100 characters. Unique in the file, ignoring case. |
 | `framework` | `opentelemetry` (the default) for anything that sends OTLP. `react`, `svelte`, `vuejs` or `jquery` for a browser app. `flutter`, `react-native`, `android` or `ios` for a mobile app. |
 | `token` | The project token: the OTLP `Bearer` token, and the `token` an SDK starts with. 16 to 64 characters of letters, digits, `.`, `_`, `~` and `-`. Left out, a token is generated and printed once in the server's log. |
-| `sourceMapToken` | The upload token for source maps and debug symbols, with the same rules. Left out, a browser, Flutter, Android or iOS project gets a generated one, shown on its **Connection** page; for any other project, generate one there later. |
+| `sourceMapToken` | The upload token for source maps and debug symbols, with the same rules. Left out, a browser, Flutter, Android or iOS project gets a generated one, shown on its **SDK Setup** page; for any other project, generate one there later. |
 
 No two tokens in the file can be the same, whether `token` or `sourceMapToken`.
 

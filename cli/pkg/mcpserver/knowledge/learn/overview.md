@@ -50,7 +50,7 @@ This guide explains every part of the product: what each page shows, the terms i
 | Alerts | [alerts.md](alerts.md) | `traceway://knowledge/learn/alerts` | Every rule type and its settings, channels, cooldown, snooze, history |
 | On-call | [on-call.md](on-call.md) | `traceway://knowledge/learn/on-call` | Teams, schedules, layers, overrides, escalation policies, pages, contact methods |
 | Remote SDK config | [data-collection.md](data-collection.md) | `traceway://knowledge/learn/data-collection` | What browser and mobile apps send: stream, buffer and off per signal, rules, triggers, captures, preview (browser, Flutter, Android, iOS and React Native projects, 2.x SDKs) |
-| Organization and access | [organization.md](organization.md) | `traceway://knowledge/learn/organization` | Projects, roles, the home page, organization views, Connection, Account, Settings, agent access |
+| Organization and access | [organization.md](organization.md) | `traceway://knowledge/learn/organization` | Projects, roles, the home page, organization views, Coding Agents, SDK Setup, Account, Settings, agent access |
 
 ## Page map
 
@@ -73,7 +73,8 @@ This guide explains every part of the product: what each page shows, the terms i
 | Public status page | `/status/<slug>` | monitors.md |
 | Alerts | `/notifications` (Channels), `/notifications/rules`, `/notifications/history` | alerts.md |
 | On-Call | `/on-call` (Pages), `/on-call/overview`, `/on-call/teams`, `/on-call/schedules`, `/on-call/policies` | on-call.md |
-| Connection | `/connection` | organization.md |
+| Coding Agents | Panel at the top of the project or organization sidebar | organization.md |
+| SDK Setup | `/connection` | organization.md |
 | Account | `/account` (Personal Access Tokens), `/account/contact-methods`, `/account/notification-rules`, `/account/preferences` | organization.md, on-call.md |
 | Project Settings | Dialog in the project sidebar or the pencil in the project picker (owners and admins) | organization.md |
 | Organization Settings | `/settings` (owners and admins) | organization.md |
@@ -100,4 +101,5 @@ Browser, Flutter, Android, iOS and React Native projects have Sessions, Metrics,
 | Why does my counter metric only go up? | metrics-and-dashboards.md, Aggregations |
 | Why did a browser send (or not send) console lines, requests or a replay? | data-collection.md |
 | How do I capture everything one user's browser does for an hour? | data-collection.md, Captures |
+| Where can I connect an agent or remove a login? | organization.md, Coding Agents |
 | Can an agent change things in Traceway? | organization.md, How agents get access |

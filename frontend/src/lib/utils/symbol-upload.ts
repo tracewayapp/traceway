@@ -1,4 +1,4 @@
-// The Android steps of the Symbol Upload card (Connection page). The Traceway Gradle plugin uploads the build's R8
+// The Android steps of the Symbol Upload card (SDK Setup page). The Traceway Gradle plugin uploads the build's R8
 // mapping.txt; it reads the project's upload token from the environment (CI) or local.properties, never from a literal
 // in build.gradle.kts, and needs the server only off Traceway Cloud, where it uploads by default.
 import * as m from '$lib/paraglide/messages';

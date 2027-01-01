@@ -13,44 +13,85 @@ Ask your coding agent to investigate an error, explain a slow request, or check 
 
 ## Set up from the dashboard
 
-Open a project in Traceway and select **Connection** in the sidebar. Click **Connect agent** in the box at the top. The same box appears on the dashboard while a project has no data yet, and when you set up your first projects. Once an agent is connected, the box names it and offers **Connect another tool**.
+Select **Coding Agents** at the top of the sidebar on any project or organization page. The panel opens over the page you’re on. The default setup is **All folders · Read only**.
 
 <picture className="agent-connection-shot" data-theme="light">
-  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" width={732} height={812} />
-  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." width={1056} height={796} decoding="async" fetchPriority="high" />
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" width={748} height={1342} />
+  <img src="/mcp/connect-agent-desktop-light.png" alt="The Coding Agents popup beside the sidebar. Six agents to pick from, with Claude Code selected. Step 1 shows the terminal command that adds Traceway and signs in. Step 2 says to approve in the browser." width={1658} height={1202} decoding="async" fetchPriority="high" />
 </picture>
 <picture className="agent-connection-shot" data-theme="dark">
-  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" width={732} height={812} />
-  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." width={1056} height={796} decoding="async" loading="lazy" />
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" width={748} height={1342} />
+  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Coding Agents popup beside the sidebar. Six agents to pick from, with Claude Code selected. Step 1 shows the terminal command that adds Traceway and signs in. Step 2 says to approve in the browser." width={1658} height={1202} decoding="async" loading="lazy" />
 </picture>
 
-Pick your coding tool in the dialog. Your agent gets read-only access across all your organizations. You don’t need to share a password or project token.
+1. Pick your agent. For a new server, run the command or click the install button. If you already have an entry named `traceway`, [check its URL first](#reconnect-an-agent).
+2. Check the account, organizations and read-only access in the browser, then click **Approve**. If **Finish in browser** appears, use it on the computer running the agent. If you’re signing in from another device, [paste the redirect URL into the waiting client](#paste-the-redirect-url-into-the-client) when prompted.
 
-1. Add Traceway using the command, install button or server URL shown for your tool. If you prefer to have your agent do the setup, select **Use a prompt instead** where available, then copy and send the prompt to your agent.
-2. Follow the sign-in instructions for your tool. In Claude Code, type `/mcp`, select the Traceway server and choose **Authenticate**. Check the account, organizations and requested access in your browser before clicking **Approve**.
+The panel shows each login as soon as the agent signs in. To check that the tools work, ask **Which Traceway projects can you see?** You don’t need to share a password or project token.
 
-The dialog shows the connected tool automatically. Ask your agent **Which Traceway projects can you see?**
+Open **Advanced** to change how you connect.
+
+- **Only in one code folder** saves the server in that folder’s configuration. On an organization page, choose the project first. The address ends in `?project=<project-id>`, which sets the default project. Your agent can still read every project you can access. An existing global entry continues to work in other folders.
+- **Let the agent set itself up** gives you a prompt to paste into the agent. It checks existing servers, preserves your other settings and asks you to approve the login.
+
+### Reconnect an agent
+
+Check the full server URL, including any `?project=` value, in the intended folder or profile. If it matches, skip the add step and sign in again. If the name is taken by a different URL, keep that entry and use an unused name such as `traceway-read` for setup, sign-in and verification. Codex and OpenCode can replace an existing entry with the same name.
+
+| Client | Check the entry | Sign in again |
+|---|---|---|
+| Claude Code | `claude mcp get traceway` | `claude mcp login traceway` in an interactive terminal, or select the server in `/mcp` and choose **Authenticate** |
+| Codex | `codex mcp get traceway` | `codex mcp login traceway` |
+| Cursor | **Customize** or **Cursor Settings → MCP** | Enable the server and select **Connect**. You may need to sign in again in a different folder. |
+| VS Code | **MCP: List Servers** in the Command Palette | Select your locally configured server, then **Start Server** and **Allow** when prompted |
+| OpenCode | `opencode mcp list` and the URL in your configuration | `opencode mcp auth traceway` |
+
+### Remove an agent
+
+Open **Coding Agents**, choose **Remove** next to the login and confirm with **Remove Connection**. If names repeat, use the short ID, access level and last sign-in or refresh time to distinguish them. This time can change when a client refreshes its login in the background.
+
+Removal signs out only that login. Tokens issued before the server upgrade that introduced connection removal may still work until they expire, at most 15 minutes. Other logins and personal access tokens are unaffected.
+
+The server stays in your agent’s settings so you can [sign in again](#reconnect-an-agent). To delete the entry as well, remove it in the agent. In Claude Code, use `claude mcp remove --scope user traceway` for an all-folders entry or `claude mcp remove --scope local traceway` in the folder where you added it.
 
 For the CLI, write access or a self-hosted instance behind a proxy, follow the steps below and see [Agent Write Access](/learn/agent-write-access).
 
 ## Step 1: Add the server to your MCP client
 
-The client only needs the address of your instance followed by `/mcp`.
+Use the address of your instance followed by `/mcp`. In an existing configuration file, merge the server entry into the relevant section and keep other settings and servers.
 
-<Tabs items={['Claude Code', 'Cursor', 'Other clients']}>
+<Tabs items={['Claude Code', 'Codex', 'Cursor', 'VS Code', 'OpenCode', 'Claude app', 'Other clients']}>
 <Tabs.Tab>
 
 ```bash
-claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp
+claude mcp add --transport http --scope user traceway https://cloud.tracewayapp.com/mcp
 claude mcp login traceway --no-browser
 ```
 
-The second command prints the address of the approval page and waits for you to paste the result back. It works the same whether Claude Code runs on your laptop, over SSH or in a container, and you can open the address on any device, your phone included.
+`--scope user` adds Traceway for every folder you work in. Leave it out to add it only in the folder you run the command in. The second command prints the address of the approval page and waits for you to paste the result back. It works the same whether Claude Code runs on your laptop, over SSH or in a container, and you can open the address on any device, your phone included.
 
 </Tabs.Tab>
 <Tabs.Tab>
 
-Add the server to `.cursor/mcp.json`:
+For all folders, use the Codex CLI.
+
+```bash
+codex mcp add traceway --url "https://cloud.tracewayapp.com/mcp"
+```
+
+For one trusted folder, add the following entry to `.codex/config.toml` in that folder.
+
+```toml
+[mcp_servers.traceway]
+url = "https://cloud.tracewayapp.com/mcp"
+```
+
+For the folder setup, or if the browser did not open after adding the server, run `codex mcp login traceway` from the trusted folder.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+Add the server to `~/.cursor/mcp.json` for all folders, or to `.cursor/mcp.json` in a repository to use it only there.
 
 ```json
 {
@@ -62,10 +103,63 @@ Add the server to `.cursor/mcp.json`:
 }
 ```
 
+Sign in to Cursor. Open **Customize** or **Cursor Settings → MCP**, enable the server and select **Connect**.
+
 </Tabs.Tab>
 <Tabs.Tab>
 
-Any client that supports streamable HTTP servers with OAuth takes the same URL:
+For all folders, use **Add to VS Code** above and select **Install** in the preview. For one trusted workspace, add the entry to `.vscode/mcp.json`.
+
+```json
+{
+  "servers": {
+    "traceway": { "type": "http", "url": "https://cloud.tracewayapp.com/mcp" }
+  }
+}
+```
+
+If the server does not start, open the Command Palette, run **MCP: List Servers**, show locally configured servers and choose **traceway → Start Server**. Select **Allow** to sign in.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+Check `opencode --version`. For all folders on OpenCode 2.x, use `--global`. Without it, the entry goes into the current project.
+
+```bash
+opencode mcp add traceway --global --url "https://cloud.tracewayapp.com/mcp"
+opencode mcp auth traceway
+```
+
+On OpenCode 1.x, the command already writes to the global configuration.
+
+```bash
+opencode mcp add traceway --url "https://cloud.tracewayapp.com/mcp"
+opencode mcp auth traceway
+```
+
+For one folder on either version, use `opencode.json` in that folder. If the file already has an `mcp.servers` map, put the `traceway` entry in that map.
+
+```json
+{
+  "mcp": {
+    "traceway": { "type": "remote", "url": "https://cloud.tracewayapp.com/mcp" }
+  }
+}
+```
+
+Then run `opencode mcp auth traceway` in that folder.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+Open [Connectors](https://claude.ai/customize/connectors) and choose **Add → Custom → Web**. Name the connector `traceway`, enter `https://cloud.tracewayapp.com/mcp` and continue. Choose **Sign in now** and, under **OAuth client**, **Register automatically**. Select **Add** and follow the sign-in instructions.
+
+This connector applies to your Claude account across folders. Claude connects from its own servers, so a self-hosted instance needs a URL reachable from Claude. A local `localhost` address won’t work.
+
+</Tabs.Tab>
+<Tabs.Tab>
+
+For browser sign-in, use a client that supports Streamable HTTP, OAuth with PKCE and either dynamic client registration or a client ID already registered with Traceway. Add this remote server and select **Connect** or **Sign in**.
 
 ```
 https://cloud.tracewayapp.com/mcp
@@ -80,7 +174,7 @@ Replace `cloud.tracewayapp.com` with your own host if you self-host.
 
 ## Step 2: Approve the connection
 
-The server does not answer until you approve the client in a browser. Claude Code prints the address with `claude mcp login traceway --no-browser` (inside a session, `/mcp`, select `traceway` and choose **Authenticate**). Other clients open the page themselves on the first connection.
+For OAuth, approve the client in a browser. Most clients open the approval page when you connect. In Claude Code, `claude mcp login traceway --no-browser` prints the address. Inside a session, use `/mcp`, select `traceway` and choose **Authenticate**. If you configured a personal access token, [check that it works](#check-that-it-works) directly.
 
 1. Open the address and log in to Traceway if the page asks you to.
 2. Check the client name and the access it asks for: read only on `/mcp`, read and write on [`/mcp/write`](/learn/agent-write-access).
@@ -92,7 +186,7 @@ The server does not answer until you approve the client in a browser. Claude Cod
 
 ### Paste the redirect URL into the client
 
-Claude Code, and other clients that wait for the browser on `localhost`, take the approval as a redirect URL pasted into the terminal. That URL points at the machine running the agent, so opening it in the browser you approved from does nothing. After **Approve** the page shows it as text to paste:
+When a client listens on `localhost` or another loopback address, Traceway shows the redirect URL after approval. On the same computer, select **Finish in browser**. On a different device, use a client that accepts a pasted redirect URL, such as Claude Code with `--no-browser`.
 
 <img src="/mcp/mcp-paste-redirect.png" alt="Approved. One step left: copy this redirect URL and paste it into the terminal where Claude Code (traceway) asks Or paste the redirect URL here:. A box holding http://localhost:59117/callback?code=...&state=... with a copy button on its right, and a blue Finish in browser button below it" style={{ maxWidth: '420px', width: '100%', height: 'auto', marginTop: '16px' }} width={856} height={772} decoding="async" loading="lazy" />
 
@@ -101,7 +195,7 @@ Claude Code, and other clients that wait for the browser on `localhost`, take th
 
 The URL holds a one-time code that expires after 5 minutes. It only works for the client that started this login, which keeps a secret of its own for the exchange (PKCE), so copying it from your phone to a remote terminal is safe. When the agent runs on the computer you are browsing on, the **Finish in browser** button under the URL completes the login without the paste.
 
-Clients that come back through a web address or their own app link, such as Cursor, skip this step: the page sends the browser back to them right away.
+For a web callback or app link, Traceway redirects you to the client automatically.
 
 The client now holds a login of its own. It reads what you can read, in every project of the organizations the page listed, and it stays logged in for up to 90 days of inactivity.
 
@@ -119,7 +213,7 @@ The agent calls the `list_projects` tool and answers with your project names. Th
 What broke in checkout-api in the last 24 hours?
 ```
 
-With the remote server no project is selected, so name the project in your prompt, as above, or let the agent list your projects and ask you.
+The plain `/mcp` address has no default project. Name one in your prompt or let the agent list your projects and ask you. A URL ending in `?project=<project-id>` supplies a default when you leave it out.
 
 In Claude Code, `/skills` now lists `traceway:traceway`, `traceway:traceway-learn` and `traceway:traceway-setup` next to your other skills.
 

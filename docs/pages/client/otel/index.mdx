@@ -106,9 +106,9 @@ The base endpoint is enough: exporters append `/v1/traces`, `/v1/metrics` and `/
 
 Keep the protocol line even where it looks redundant. Traceway serves OTLP over HTTP only, and there is no gRPC endpoint. Several SDKs default to gRPC when the variable is unset: with `OTEL_TRACES_EXPORTER=otlp` and no `OTEL_EXPORTER_OTLP_PROTOCOL`, the Python SDK resolves to gRPC. The failure is silent. The app runs, exits 0, prints no warning, and every export lands nowhere. The one exception is PHP, which needs `http/json` instead of `http/protobuf`.
 
-Your dashboard's **Connection** page shows these settings with your project token filled in.
+Your dashboard's **SDK Setup** page shows these settings with your project token filled in.
 
-![Connection page](/connection-otel.png)
+![SDK Setup page](/connection-otel.png)
 
 ## Sending through a Collector
 

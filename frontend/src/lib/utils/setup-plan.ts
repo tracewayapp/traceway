@@ -85,7 +85,7 @@ export function uploadTokenEnvVar(planned: SetupPlanProject): string {
 		: 'TRACEWAY_UPLOAD_TOKEN';
 }
 
-/** Where `traceway setup` writes the upload token, or null when the plan leaves it on the Connection page. */
+/** Where `traceway setup` writes the upload token, or null when the plan leaves it on the SDK Setup page. */
 export function uploadTokenEnvFile(planned: SetupPlanProject): string | null {
 	if (planned.uploadTokenEnvFile) return planned.uploadTokenEnvFile;
 	if (planned.uploadTokenEnvVar && planned.envFile) return planned.envFile;

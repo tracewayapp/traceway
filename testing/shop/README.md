@@ -30,7 +30,7 @@ TRACEWAY_SOURCEMAP_TOKEN=<source map upload token>
 ```
 
 The sourcemap token comes from `seed/seed.mjs` with `MINT_SOURCEMAP_TOKEN=1` (or the
-project's Connection page). Uploading source maps before generating browser traffic makes
+project's SDK Setup page). Uploading source maps before generating browser traffic makes
 the frontend issues symbolicate at ingest.
 
 ## Run

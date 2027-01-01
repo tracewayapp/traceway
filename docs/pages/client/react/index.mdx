@@ -41,7 +41,7 @@ export default App;
 VITE_TRACEWAY_TOKEN=YOUR_TOKEN
 ```
 
-The project's **Connection** page in Traceway shows the token. Next.js reads it from `NEXT_PUBLIC_TRACEWAY_TOKEN` (see [Next.js App Router](#nextjs-app-router)). The SDK sends to Traceway Cloud; for a self-hosted server, also pass its address as `baseUrl={import.meta.env.VITE_TRACEWAY_URL}`.
+The project's **SDK Setup** page in Traceway shows the token. Next.js reads it from `NEXT_PUBLIC_TRACEWAY_TOKEN` (see [Next.js App Router](#nextjs-app-router)). The SDK sends to Traceway Cloud; for a self-hosted server, also pass its address as `baseUrl={import.meta.env.VITE_TRACEWAY_URL}`.
 
 The provider runs `init()` once, which installs the handlers for uncaught errors and unhandled rejections, instruments `console.*`, `fetch` / XHR, the History API and clicks, and starts the replay recorder. It also acts as an error boundary: render-time exceptions thrown anywhere in the tree are captured and re-thrown, so your app behaves exactly as it would without Traceway installed.
 

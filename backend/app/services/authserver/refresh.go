@@ -106,6 +106,9 @@ func RotateRefresh(ctx context.Context, presented string) (*models.TokenSetRespo
 	}
 
 	ts, err := db.ExecuteTransactionContext(ctx, func(tx *sql.Tx) (*models.TokenSetResponse, error) {
+		if err := db.LockRefreshTokenFamily(tx, rt.FamilyId); err != nil {
+			return nil, err
+		}
 		affected, err := transactional.RefreshTokenRepository.MarkUsedIfUnused(tx, presented, time.Now())
 		if err != nil {
 			return nil, err

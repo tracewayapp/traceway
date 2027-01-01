@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { tick, type Component } from 'svelte';
+	import { onMount, tick, type Component } from 'svelte';
 	import * as Sidebar from '$lib/components/ui/sidebar';
 	import { useSidebar } from '$lib/components/ui/sidebar';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
@@ -57,11 +57,15 @@
 	import { api } from '$lib/api';
 	import { addStickyParamsToHref, createRowClickHandler, gotoHref } from '$lib/utils/navigation';
 	import { sectionHref } from '$lib/utils/page-sections';
+	import { scrollFade } from '$lib/utils/scroll-fade';
 	import { resolveHref } from '$lib/utils/links';
 	import FrameworkIcon from '$lib/components/framework-icon.svelte';
 	import ProjectPickerDialog from '$lib/components/project-picker-dialog.svelte';
 	import SidebarFlyout from '$lib/components/sidebar-flyout.svelte';
 	import { SidebarFlyouts } from '$lib/components/sidebar-flyouts.svelte';
+	import CodingAgentsButton from '$lib/components/coding-agents/coding-agents-button.svelte';
+	import CodingAgentsDialog from '$lib/components/coding-agents/coding-agents-dialog.svelte';
+	import { codingAgents } from '$lib/state/coding-agents.svelte';
 	import { cn } from '$lib/utils';
 	import * as m from '$lib/paraglide/messages';
 
@@ -660,6 +664,16 @@
 		return () => clearInterval(interval);
 	});
 
+	onMount(() => {
+		codingAgents.refresh();
+		const refresh = () => codingAgents.refresh();
+		window.addEventListener('focus', refresh);
+		return () => {
+			window.removeEventListener('focus', refresh);
+			codingAgents.reset();
+		};
+	});
+
 	// Sessions from before the user was kept in the auth state learn it once.
 	let userRequested = false;
 	$effect(() => {
@@ -684,6 +698,9 @@
 	// On a short screen the current page's item can sit outside the visible part of the menu.
 	let menuEl = $state<HTMLElement | null>(null);
 	$effect(() => {
+		if (menuEl) return scrollFade(menuEl);
+	});
+	$effect(() => {
 		void page.url.pathname;
 		void organizationContext.active;
 		const menu = menuEl;
@@ -701,6 +718,8 @@
 		return letters.toUpperCase();
 	});
 	const onAccountPage = $derived(page.url.pathname.startsWith('/account'));
+	let accountMenuOpen = $state(false);
+	const accountLit = $derived(onAccountPage || accountMenuOpen);
 
 	const accountSection = $derived(page.params.section ?? 'tokens');
 	const accountLinks = $derived([
@@ -831,7 +850,16 @@
 			</Sidebar.SidebarMenuItem>
 		</Sidebar.SidebarMenu>
 	</Sidebar.SidebarHeader>
-	<Sidebar.SidebarContent bind:ref={menuEl} class="gap-0">
+	<Sidebar.SidebarContent bind:ref={menuEl} class="sidebar-fade gap-0">
+		<Sidebar.SidebarGroup
+			class="px-4 pt-1 pb-2 transition-[padding] duration-200 ease-linear group-data-[collapsible=icon]:px-2.5"
+		>
+			<Sidebar.SidebarMenu>
+				<Sidebar.SidebarMenuItem>
+					<CodingAgentsButton />
+				</Sidebar.SidebarMenuItem>
+			</Sidebar.SidebarMenu>
+		</Sidebar.SidebarGroup>
 		{#each groups as group, index (group.id)}
 			<Sidebar.SidebarGroup
 				data-testid="sidebar-group-{group.id}"
@@ -913,7 +941,7 @@
 									</Sidebar.MenuBadge>
 								{:else if sidebarItem.isNew}
 									<Sidebar.MenuBadge
-										class="rounded-full bg-blue-500/15 px-2 text-[10px] font-semibold text-blue-600 peer-hover/menu-button:text-blue-600 peer-data-[active=true]/menu-button:bg-white/25 peer-data-[active=true]/menu-button:text-white dark:bg-blue-400/20 dark:text-blue-300 dark:peer-hover/menu-button:text-blue-300 dark:peer-data-[active=true]/menu-button:text-white"
+										class="rounded-full bg-blue-500/15 px-2 text-[10px] font-semibold text-blue-600 peer-hover/menu-button:text-blue-600 peer-active/menu-button:bg-white/25! peer-active/menu-button:text-white! peer-data-[active=true]/menu-button:bg-white/25 peer-data-[active=true]/menu-button:text-white dark:bg-blue-400/20 dark:text-blue-300 dark:peer-hover/menu-button:text-blue-300 dark:peer-data-[active=true]/menu-button:text-white"
 									>
 										{m.shell_nav_badge_new()}
 									</Sidebar.MenuBadge>
@@ -945,30 +973,27 @@
 		{/each}
 	</Sidebar.SidebarContent>
 	<Sidebar.SidebarFooter
-		class={cn(
-			'border-border p-2 transition-[padding] group-data-[collapsible=icon]:border-t group-data-[collapsible=icon]:p-2.5 md:pb-0',
-			!iconMode && 'relative z-10 shadow-[0_-8px_8px_-8px_rgb(15_23_42/0.1)] dark:shadow-black/90'
-		)}
+		class="p-2 transition-[padding] group-data-[collapsible=icon]:p-2.5 md:pb-0"
 	>
 		<Sidebar.SidebarMenu>
 			<Sidebar.SidebarMenuItem>
-				<DropdownMenu.Root>
+				<DropdownMenu.Root bind:open={accountMenuOpen}>
 					<DropdownMenu.Trigger>
 						{#snippet child({ props })}
 							<Sidebar.SidebarMenuButton
 								{...props}
 								size="lg"
-								isActive={onAccountPage}
+								isActive={accountLit}
 								data-testid="user-menu-trigger"
 								aria-label={m.shell_user_menu_aria({ name: userName })}
-								class="px-2 group-data-[collapsible=icon]:justify-center data-[state=open]:data-[active=false]:bg-foreground/5 dark:data-[state=open]:data-[active=false]:bg-white/8"
+								class="px-2 group-data-[collapsible=icon]:justify-center"
 							>
 								<span
 									class={cn(
 										'relative flex size-8 shrink-0 items-center justify-center rounded-full text-xs font-semibold',
-										onAccountPage
+										accountLit
 											? 'bg-white/20 text-white'
-											: 'bg-primary/12 text-primary dark:bg-white/10 dark:text-foreground'
+											: 'bg-primary/12 text-primary group-active/menu-button:bg-white/20 dark:bg-white/10 dark:text-foreground'
 									)}
 									aria-hidden="true">{userInitials}</span
 								>
@@ -982,7 +1007,7 @@
 										<span
 											class={cn(
 												'truncate text-xs font-normal',
-												onAccountPage ? 'text-white/80' : 'text-muted-foreground'
+												accountLit ? 'text-white/80' : 'text-muted-foreground'
 											)}
 											data-testid="user-menu-email">{authState.user.email}</span
 										>
@@ -991,7 +1016,7 @@
 								<ChevronsUpDown
 									class={cn(
 										'ml-auto size-4! group-data-[collapsible=icon]:hidden',
-										onAccountPage ? 'text-white/80' : 'text-muted-foreground'
+										accountLit ? 'text-white/80' : 'text-muted-foreground'
 									)}
 								/>
 							</Sidebar.SidebarMenuButton>
@@ -1073,5 +1098,9 @@
 		{/if}
 	</Sidebar.SidebarFooter>
 </Sidebar.Sidebar>
+
+{#if sidebar.isMobile}
+	<CodingAgentsDialog />
+{/if}
 
 <ProjectPickerDialog bind:open={pickerOpen} {onAddProject} {onEditProject} />

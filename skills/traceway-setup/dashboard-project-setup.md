@@ -44,13 +44,13 @@ Two equivalent UI paths; pick whichever matches where the user is:
 6. Select the framework from the checklist.
 7. Select **New Project**.
 8. Save the project token under the planned environment-variable name.
-9. Select **Go to Connection** to review the tailored integration details.
+9. Select **Go to SDK Setup** to review the tailored integration details.
 
 Framework selection rules:
 
-- Always select **OpenTelemetry** for a backend project, regardless of language or web framework. Go, Node, Python, PHP, Java, .NET, and Ruby backends all take this one option; the language and framework are chosen later on the Connection page, which then shows the tailored install and exporter setup.
+- Always select **OpenTelemetry** for a backend project, regardless of language or web framework. Go, Node, Python, PHP, Java, .NET, and Ruby backends all take this one option; the language and framework are chosen later on the SDK Setup page, which then shows the tailored install and exporter setup.
 - Select the browser framework for a browser project: **React**, **Svelte**, **Vue.js**, or **jQuery**. A meta-framework picks the framework it renders with: Next.js and Remix select **React** (Next.js browser setup is `@tracewayapp/react`), SvelteKit selects **Svelte**, Nuxt selects **Vue.js**.
-- A browser application built on none of those four (vanilla JS, Angular, Solid, Preact, Astro, Web Components) still gets a **browser** project, not an OpenTelemetry one, because it uses `@tracewayapp/frontend` and the browser ingest path. Pick the closest listed browser value; it only decides which snippet the Connection page renders. Follow the plain-JS setup at https://docs.tracewayapp.com/client/js-sdk instead of that snippet.
+- A browser application built on none of those four (vanilla JS, Angular, Solid, Preact, Astro, Web Components) still gets a **browser** project, not an OpenTelemetry one, because it uses `@tracewayapp/frontend` and the browser ingest path. Pick the closest listed browser value; it only decides which snippet the SDK Setup page renders. Follow the plain-JS setup at https://docs.tracewayapp.com/client/js-sdk instead of that snippet.
 - Select **Flutter**, **React Native**, **Android**, or **iOS** for a mobile project.
 - A full-stack JS application with a production server gets an OpenTelemetry backend project and a separate browser project.
 
@@ -78,9 +78,9 @@ TRACEWAY_URL                    # with the same prefix; only for a self-hosted s
 EXPO_PUBLIC_TRACEWAY_TOKEN      # React Native (Expo) .env.local
 ```
 
-These are the names the project's Connection page shows in its start snippet, so a value copied from there matches. The platform files (`frontend-js.md`, `flutter.md`, `android.md`, `ios.md`) show how each app reads them.
+These are the names the project's SDK Setup page shows in its start snippet, so a value copied from there matches. The platform files (`frontend-js.md`, `flutter.md`, `android.md`, `ios.md`) show how each app reads them.
 
-Open **Connection > Manual** to find the upload token. For a JavaScript backend, choose **Node.js** and open **Source Map Upload**. Browser and React Native projects have **Source Map Upload** directly under **Manual**. Flutter, Android and iOS use **Symbol Upload**.
+Open **SDK Setup > Manual** to find the upload token. For a JavaScript backend, choose **Node.js** and open **Source Map Upload**. Browser and React Native projects have **Source Map Upload** directly under **Manual**. Flutter, Android and iOS use **Symbol Upload**.
 
 New browser, Flutter, Android and iOS projects get a token automatically. Choose **Generate Upload Token** only if there's no existing token. Use the variable the uploader reads, or pass a component-specific secret explicitly.
 

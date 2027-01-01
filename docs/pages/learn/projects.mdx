@@ -15,7 +15,7 @@ An API and its workers can report to the same project, even if they live in diff
 | Mobile application | Separate project per independently released app | Flutter, React Native, Android, or iOS | Mobile errors and crashes, replay where supported, and symbolicated stacks |
 | Full-stack JavaScript application | Backend and browser projects | OpenTelemetry + browser framework | Server telemetry stays in the backend project; browser telemetry stays in the browser project |
 
-For server code, choose **OpenTelemetry**. You'll pick the language and framework on the project's **Connection** page. For browser code, choose the framework that renders the page. Next.js and Remix use **React**, SvelteKit uses **Svelte**, and Nuxt uses **Vue.js**.
+For server code, choose **OpenTelemetry**. You'll pick the language and framework on the project's **SDK Setup** page. For browser code, choose the framework that renders the page. Next.js and Remix use **React**, SvelteKit uses **Svelte**, and Nuxt uses **Vue.js**.
 
 ## Organizations
 
@@ -49,7 +49,7 @@ For a full-stack app, instrument the server and browser separately. For example,
 1. Open the project picker at the top of the sidebar and select **New Project**. You need an organization role of `user`, `admin` or `owner`.
 2. If you can create projects in more than one organization, choose one.
 3. Enter a name such as `Acme Backend`, `Acme Web` or `Acme Mobile`. Choose the framework from the [table above](#recommended-structure).
-4. Select **New Project**, then **Go to Connection** for setup instructions and the project token.
+4. Select **New Project**, then **Go to SDK Setup** for setup instructions and the project token.
 
 Repeat for each project, using its own token in the corresponding app.
 
@@ -62,7 +62,7 @@ Repeat for each project, using its own token in the corresponding app.
 | Mobile project token | Authenticates the Flutter, Android, iOS or React Native SDK (`token`) | Mobile build configuration; never reuse another project's token |
 | Upload token | Uploads source maps, Flutter symbols, iOS dSYMs, or Android R8 mappings | CI secret; never embed it in the application |
 
-Open **Connection > Manual** in the project that will receive the files.
+Open **SDK Setup > Manual** in the project that will receive the files.
 
 - **JavaScript backend.** Choose **Node.js** in the OpenTelemetry project to see **Source Map Upload**. For a Next.js app, [upload browser maps](/client/js-sdk/sourcemap-upload#getting-an-upload-token) to the React project. Use the backend project for any server maps.
 - **Browser or React Native.** Open **Source Map Upload**.

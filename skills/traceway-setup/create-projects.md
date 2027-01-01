@@ -37,7 +37,7 @@ What the apply step writes for each entry:
 - An entry with `envFormat: "connectionString"` gets one value instead: `envVar` holds `<token>@<server>/api/report`, on Cloud too, and no URL variable is written. The setup page fills the `<token>` placeholder of its `deployment` block with the same string.
 - The server URL is the one the server reports for itself. When that names the same host as `$TRACEWAY_URL` with another scheme or path (a server behind a path prefix or a TLS proxy that does not set `APP_BASE_URL`), `$TRACEWAY_URL`, which just reached the server, is written instead (the server's `https` is never replaced by `http`).
 - The apply step writes an upload token only when the server returns one and the plan specifies `uploadTokenEnvFile` or `uploadTokenEnvVar`. Without a separate file, it uses `envFile`. The defaults are `TRACEWAY_SOURCEMAP_TOKEN` for browser projects and `TRACEWAY_UPLOAD_TOKEN` for Flutter, Android and iOS. The same file gets `TRACEWAY_URL` on self-hosted instances. On Cloud, an existing URL is reset to Cloud.
-- New OpenTelemetry and React Native projects need a separate step if the build uploads source maps. Open **Connection > Manual**, select **Node.js** for a backend, then find **Source Map Upload**. If the project has no token, select **Generate Upload Token**. Store it as `TRACEWAY_SOURCEMAP_TOKEN` in the build's CI secrets.
+- New OpenTelemetry and React Native projects need a separate step if the build uploads source maps. Open **SDK Setup > Manual**, select **Node.js** for a backend, then find **Source Map Upload**. If the project has no token, select **Generate Upload Token**. Store it as `TRACEWAY_SOURCEMAP_TOKEN` in the build's CI secrets.
 - An `.xcconfig` value stores `//` as `/$()/` (a bare `//` starts a comment there); a `.properties` file also takes dotted keys such as `traceway.token`; missing directories are created.
 
 Rules: `framework` is one of the nine values from Step 2; every `envFile` and `uploadTokenEnvFile` must be untracked (create it and confirm it is gitignored first); `envVar` follows the naming rules of Step 2; an upload token never goes into a file the app bundles or a committed one, and never gets a public prefix (the server refuses `VITE_`, `NEXT_PUBLIC_`, `PUBLIC_` and the like); `deployment.instructions` uses the literal `<token>` (and `<url>`) placeholders, never a real value. Do not set `envFormat`: every current SDK, including React Native, starts from the bare token.
@@ -191,7 +191,7 @@ while [ "$i" -lt "$n" ]; do
       write_var "$ufile" "$ukey" "$inst" "$existing_only"
     fi
   elif [ -n "$utoken" ]; then
-    msg="$msg, upload token on the Connection page"
+    msg="$msg, upload token on the SDK Setup page"
   fi
   echo "$msg"
   i=$((i + 1))
@@ -209,7 +209,7 @@ Delete the plan file and `traceway-setup-wait.sh` after a successful apply; they
 
 ### 3d. Confirm and handle deployment credentials
 
-On approval the Traceway page celebrates and lands the user on the new project's dashboard, which doubles as the confirmation that the projects exist. Before that, the page shows **Next Steps** panels: "Deployment Credentials" for every project with a `deployment` block (the exact command with the real values), and "Upload Tokens" for every upload token the plan did not ask to have written (with the variable the release build reads). Walk the user through both before they continue. The panels stay reachable at `<instance>/setup?mode=add&organizationId=<organizationId>` (the link `traceway setup apply` prints) until the next proposal is submitted in that organization. Never relay those values through chat; later, each project's Connection page carries its project token and upload token.
+On approval the Traceway page celebrates and lands the user on the new project's dashboard, which doubles as the confirmation that the projects exist. Before that, the page shows **Next Steps** panels: "Deployment Credentials" for every project with a `deployment` block (the exact command with the real values), and "Upload Tokens" for every upload token the plan did not ask to have written (with the variable the release build reads). Walk the user through both before they continue. The panels stay reachable at `<instance>/setup?mode=add&organizationId=<organizationId>` (the link `traceway setup apply` prints) until the next proposal is submitted in that organization. Never relay those values through chat; later, each project's SDK Setup page carries its project token and upload token.
 
 ### 3e. Manual fallback
 
@@ -221,4 +221,4 @@ When the user prefers clicking, `curl` or `jq` is unavailable, or apply keeps fa
 traceway-sourcemaps --token "$TRACEWAY_WEB_UPLOAD_TOKEN" --directory ./dist   # + --url "$TRACEWAY_URL" for a self-hosted server
 ```
 
-Inventing a name like `TRACEWAY_WEB_UPLOAD_TOKEN` and then calling the uploader with no `--token` fails at release time, not at setup time, so make the choice explicit in the CI step. Every React, Svelte, Vue.js, jQuery, Flutter, Android and iOS project has an upload token from the start; it is on the project's **Connection** page (Source Map Upload or Symbol Upload card), which can also regenerate it.
+Inventing a name like `TRACEWAY_WEB_UPLOAD_TOKEN` and then calling the uploader with no `--token` fails at release time, not at setup time, so make the choice explicit in the CI step. Every React, Svelte, Vue.js, jQuery, Flutter, Android and iOS project has an upload token from the start; it is on the project's **SDK Setup** page (Source Map Upload or Symbol Upload card), which can also regenerate it.

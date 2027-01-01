@@ -42,3 +42,7 @@ func NotifySdkConfigChanged(*sql.Tx, uuid.UUID) error {
 func LockSdkConfigProject(tx *sql.Tx, projectId uuid.UUID) error {
 	return nil
 }
+
+func LockRefreshTokenFamily(*sql.Tx, string) error {
+	return nil
+}

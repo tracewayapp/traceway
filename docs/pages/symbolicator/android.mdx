@@ -80,7 +80,7 @@ Put `TRACEWAY_UPLOAD_TOKEN=YOUR_UPLOAD_TOKEN` in `local.properties` (git-ignored
 
 The plugin may be applied before or after the Android plugin. In a module that has neither `com.android.application` nor `com.android.library`, the build fails at configuration time with `com.tracewayapp.symbols needs an Android app or library module: apply com.android.application or com.android.library too`.
 
-`uploadToken` is your project's **upload token** from the dashboard (Connection page, Symbol Upload), the same one used for JavaScript source maps and iOS dSYMs. It is **not** the project token the SDK starts with; that one is rejected with a 401.
+`uploadToken` is your project's **upload token** from the dashboard (SDK Setup page, Symbol Upload), the same one used for JavaScript source maps and iOS dSYMs. It is **not** the project token the SDK starts with; that one is rejected with a 401.
 
 With `autoUpload = true` the upload runs automatically after `assembleRelease`. The default is `false` (so a release build never depends on backend availability); upload explicitly instead, which is the better fit for CI:
 

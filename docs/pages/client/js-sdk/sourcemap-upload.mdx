@@ -35,7 +35,7 @@ This provides the `traceway-sourcemaps` CLI command.
 
 Use a separate upload token for each project. Keep the token in CI, out of the application bundle.
 
-1. Open **Connection > Manual** in the project that receives the errors.
+1. Open **SDK Setup > Manual** in the project that receives the errors.
 2. Find **Source Map Upload**. In an OpenTelemetry project, select **Node.js** to show the card. Browser and React Native projects show it directly.
 3. Copy the existing token. If the project has none, select **Generate Upload Token**. You need project write access.
 4. Save the token as `TRACEWAY_SOURCEMAP_TOKEN` in the build's CI secrets.

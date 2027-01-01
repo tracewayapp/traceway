@@ -14,10 +14,9 @@ import {
   ShieldCheck,
   X,
 } from "lucide-react";
-import { AGENT_TOOLS, agentSetup, type AgentTool, type AgentToolId } from "@/lib/agent-tools";
+import { AGENT_TOOLS, CLOUD_MCP_URL, agentSetup, type AgentTool, type AgentToolId } from "@/lib/agent-tools";
 import { CLOUD_REGISTER_URL } from "@/lib/home-facts";
 
-const CLOUD_MCP_URL = "https://cloud.tracewayapp.com/mcp";
 const GUIDE_URL = "https://docs.tracewayapp.com/learn/ai-agents";
 const STORAGE_KEY = "traceway_agent_tool";
 
@@ -78,7 +77,7 @@ function Step({ n }: { n: 1 | 2 }) {
 function withCode(text: string) {
   return text.split("`").map((part, i) =>
     i % 2 ? (
-      <code key={i} className="whitespace-nowrap rounded bg-white/[.07] px-1 py-0.5 font-mono text-[12.5px] text-fg-0">
+      <code key={i} className="rounded bg-white/[.07] px-1 py-0.5 font-mono text-[12.5px] text-fg-0">
         {part}
       </code>
     ) : (
@@ -176,7 +175,7 @@ export function ConnectAgentPanel({ className = "", headingLevel = "h2" }: { cla
       </div>
       <p className="mt-2 flex items-center gap-1.5 text-[13px] text-fg-2">
         <ShieldCheck className="size-4 shrink-0" aria-hidden />
-        Read-only. Your agent can view errors, logs, traces and metrics.
+        All folders · Read only. Your agent can view errors, logs, traces and metrics.
       </p>
 
       <ol className="mt-4 space-y-4 text-sm leading-6 text-fg-1">
@@ -196,11 +195,9 @@ export function ConnectAgentPanel({ className = "", headingLevel = "h2" }: { cla
               </a>
             </div>
           ) : (
-            <>
-              <CopyBlock {...setup.step1} />
-              {setup.step1.note ? <p className="mt-2 text-pretty sm:ml-9">{setup.step1.note}</p> : null}
-            </>
+            <CopyBlock {...setup.step1} />
           )}
+          {!promptMode && <p className="mt-2 text-pretty sm:ml-9">{withCode(setup.step1.note)}</p>}
         </li>
         <li className="flex items-start gap-3 text-pretty">
           <Step n={2} />

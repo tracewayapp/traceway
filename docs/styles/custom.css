@@ -1914,6 +1914,7 @@ html[class~="dark"] .nextra-banner-container {
   margin: 0;
 }
 
+.connect-agent-note code,
 .connect-agent-step-2 code {
   padding: 1px 5px;
   font-size: 12.5px;

@@ -12,6 +12,8 @@ import (
 	"github.com/tracewayapp/traceway/backend/v2/app/db"
 	"github.com/tracewayapp/traceway/backend/v2/app/models"
 	"github.com/tracewayapp/traceway/backend/v2/app/repositories/transactional"
+	"github.com/tracewayapp/traceway/backend/v2/app/services"
+	"github.com/tracewayapp/traceway/backend/v2/app/services/authserver"
 )
 
 func TestAgentConnections_listsLiveFamiliesOfTheCaller(t *testing.T) {
@@ -42,7 +44,7 @@ func TestAgentConnections_listsLiveFamiliesOfTheCaller(t *testing.T) {
 	insert("twr_mcp_new", "fam-mcp", f.userId, "dcr-claude", models.ScopeRead, later)
 	insert("twr_cli", "fam-cli", f.userId, "traceway-cli-write", models.ScopeWrite, later)
 	insert("twr_revoked", "fam-revoked", f.userId, "traceway-cli", models.ScopeRead, later)
-	if err := transactional.RefreshTokenRepository.RevokeFamily(db.DB, "fam-revoked"); err != nil {
+	if err := authserver.RevokeByToken(t.Context(), "twr_revoked"); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	insert("twr_expired", "fam-expired", f.userId, "traceway-cli", models.ScopeRead, time.Now().Add(-time.Minute))
@@ -85,5 +87,94 @@ func TestAgentConnections_notReachableWithAgentCredentials(t *testing.T) {
 	rec := f.do(t, f.pat(t, models.ScopeRead), http.MethodGet, "/api/me/agent-connections", nil)
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("agent credential got %d, want 403", rec.Code)
+	}
+}
+
+func TestAgentConnections_removeCutsAccessAtOnce(t *testing.T) {
+	f := setupAgentFixture(t)
+	login := func(userId int, clientId string) string {
+		t.Helper()
+		tokens, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.TokenSetResponse, error) {
+			return authserver.IssueTokenSet(tx, userId, "agent@example.com", clientId, models.ScopeRead)
+		})
+		if err != nil {
+			t.Fatalf("sign in %s: %v", clientId, err)
+		}
+		return tokens.AccessToken
+	}
+	// Two logins of the same client, as one agent on two computers has.
+	laptop := login(f.userId, "dcr-claude")
+	desktop := login(f.userId, "dcr-claude")
+	login(f.userId+1000, "dcr-other")
+
+	family := func(accessToken string) string {
+		t.Helper()
+		claims, err := services.ValidateToken(accessToken)
+		if err != nil || claims.FamilyId == "" {
+			t.Fatalf("access token names no family: %+v, %v", claims, err)
+		}
+		return claims.FamilyId
+	}
+	others, err := transactional.RefreshTokenRepository.ListActiveByUser(db.DB, f.userId+1000, time.Now())
+	if err != nil || len(others) != 1 {
+		t.Fatalf("other user's connections: %v, %v", others, err)
+	}
+
+	session := signTestJWT(t, f.userId, "", "", 7*24*time.Hour)
+	read := func(token string) int { return f.do(t, token, http.MethodGet, "/api/projects", nil).Code }
+	remove := func(token, id string) int {
+		return f.do(t, token, http.MethodDelete, "/api/me/agent-connections/"+id, nil).Code
+	}
+	laptopFamily := family(laptop)
+
+	if got := read(laptop); got != http.StatusOK {
+		t.Fatalf("agent before removal: %d", got)
+	}
+	if got := remove(laptop, laptopFamily); got != http.StatusForbidden {
+		t.Errorf("an agent removing a connection got %d, want 403", got)
+	}
+	if got := remove(session, others[0].Id); got != http.StatusNotFound {
+		t.Errorf("removing another user's connection got %d, want 404", got)
+	}
+	if got := remove(session, laptopFamily); got != http.StatusOK {
+		t.Fatalf("remove: %d", got)
+	}
+	if got := read(laptop); got != http.StatusUnauthorized {
+		t.Errorf("the removed agent's access token still got %d, want 401", got)
+	}
+	if got := read(desktop); got != http.StatusOK {
+		t.Errorf("the same agent on another computer got %d, want 200", got)
+	}
+	if got := read(session); got != http.StatusOK {
+		t.Errorf("the dashboard session got %d, want 200", got)
+	}
+	if got := remove(session, laptopFamily); got != http.StatusNotFound {
+		t.Errorf("removing it again got %d, want 404", got)
+	}
+
+	if _, err := transactional.RefreshTokenRepository.PruneExpired(db.DB, time.Now()); err != nil {
+		t.Fatalf("prune: %v", err)
+	}
+	if got := read(laptop); got != http.StatusUnauthorized {
+		t.Errorf("after the revoked rows were pruned the access token got %d, want 401", got)
+	}
+}
+
+func TestAgentConnections_accessSurvivesARefresh(t *testing.T) {
+	f := setupAgentFixture(t)
+	first, err := db.ExecuteTransaction(func(tx *sql.Tx) (*models.TokenSetResponse, error) {
+		return authserver.IssueTokenSet(tx, f.userId, "agent@example.com", "dcr-claude", models.ScopeRead)
+	})
+	if err != nil {
+		t.Fatalf("sign in: %v", err)
+	}
+	second, err := authserver.RotateRefresh(t.Context(), first.RefreshToken)
+	if err != nil {
+		t.Fatalf("refresh: %v", err)
+	}
+	for name, token := range map[string]string{"old": first.AccessToken, "new": second.AccessToken} {
+		if got := f.do(t, token, http.MethodGet, "/api/projects", nil).Code; got != http.StatusOK {
+			t.Errorf("the %s access token got %d after a refresh, want 200", name, got)
+		}
 	}
 }

@@ -15,7 +15,7 @@ import { init } from "@tracewayapp/frontend";
 init({ token: import.meta.env.VITE_TRACEWAY_TOKEN });
 ```
 
-`token` is the project token from the project's **Connection** page. The SDK sends to Traceway Cloud (`https://cloud.tracewayapp.com`); for a self-hosted server, add its address as `baseUrl`. [Token and server](/client/js-sdk#token-and-server) lists the environment variables of each build tool.
+`token` is the project token from the project's **SDK Setup** page. The SDK sends to Traceway Cloud (`https://cloud.tracewayapp.com`); for a self-hosted server, add its address as `baseUrl`. [Token and server](/client/js-sdk#token-and-server) lists the environment variables of each build tool.
 
 `init()` runs once per page: a second call is ignored, because the instrumentations patch browser globals once. To initialize again with different options, shut the first client down and wait for it:
 

@@ -55,6 +55,7 @@ func GinHandler(engine *gin.Engine, version string, write bool) gin.HandlerFunc 
 			Version:          version,
 			PerRequestBearer: true,
 			AllowWrite:       write,
+			DefaultProjectID: r.URL.Query().Get("project"),
 			AuthHint:         "the access token was rejected; re-authenticate this MCP connection from your client (OAuth clients refresh automatically; PAT setups need a new token)",
 		})
 	}, &mcp.StreamableHTTPOptions{SessionTimeout: sessionIdleTimeout})

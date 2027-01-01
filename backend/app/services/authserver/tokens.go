@@ -59,7 +59,7 @@ func issueTokenSetWithFamily(tx *sql.Tx, userId int, email, clientId, scope, fam
 		scope = models.ScopeRead
 	}
 	ttl := accessTokenTTL
-	access, err := services.GenerateAccessToken(userId, email, scope, clientId, ttl)
+	access, err := services.GenerateFamilyAccessToken(userId, email, scope, clientId, familyId, ttl)
 	if err != nil {
 		return nil, err
 	}

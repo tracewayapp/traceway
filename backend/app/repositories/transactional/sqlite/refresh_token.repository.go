@@ -109,6 +109,44 @@ func (r *refreshTokenRepository) RevokeFamily(ex lit.Executor, familyId string) 
 	return err
 }
 
+// RevokeFamilyOfUser signs one connection out and reports whether there was
+// one: an id that is unknown, already revoked or another user's changes nothing.
+func (r *refreshTokenRepository) RevokeFamilyOfUser(ex lit.Executor, familyId string, userId int) (bool, error) {
+	query, args, err := lit.ParseNamedQuery(
+		db.Driver,
+		"UPDATE refresh_tokens SET revoked = :revoked WHERE family_id = :family AND user_id = :user_id AND revoked = :active",
+		lit.P{"revoked": true, "family": familyId, "user_id": userId, "active": false},
+	)
+	if err != nil {
+		return false, err
+	}
+	res, err := ex.Exec(query, args...)
+	if err != nil {
+		return false, err
+	}
+	affected, err := res.RowsAffected()
+	return affected > 0, err
+}
+
+// IsFamilyLive reports whether a family still has a token that was not revoked.
+// Revoked rows are pruned, so a family without rows counts as revoked.
+func (r *refreshTokenRepository) IsFamilyLive(ex lit.Executor, familyId string) (bool, error) {
+	query, args, err := lit.ParseNamedQuery(
+		db.Driver,
+		"SELECT 1 FROM refresh_tokens WHERE family_id = :family AND revoked = :active LIMIT 1",
+		lit.P{"family": familyId, "active": false},
+	)
+	if err != nil {
+		return false, err
+	}
+	var one int
+	err = ex.QueryRow(query, args...).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // ListActiveByUser returns one row per family whose current token can still be redeemed. A
 // family's live row is its newest one, so created_at is when the client last refreshed.
 func (r *refreshTokenRepository) ListActiveByUser(ex lit.Executor, userId int, now time.Time) ([]*models.AgentConnection, error) {

@@ -236,6 +236,7 @@ func RegisterControllers(router *gin.RouterGroup) {
 	router.GET("/me/invitations", middleware.UseAppAuth, middleware.Transactional, InvitationController.ListMine)
 	router.POST("/me/invitations/:id/accept", middleware.UseAppAuth, middleware.Transactional, InvitationController.AcceptMine)
 	router.GET("/me/agent-connections", middleware.UseAppAuth, AgentConnectionController.List)
+	router.DELETE("/me/agent-connections/:id", middleware.UseAppAuth, middleware.Transactional, AgentConnectionController.Delete)
 	router.GET("/me/preferences", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.Get)
 	router.PUT("/me/preferences/span-viewer", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.PutSpanViewer)
 	router.PUT("/me/preferences/language", middleware.UseAppAuth, middleware.Transactional, UserPreferenceController.PutLanguage)

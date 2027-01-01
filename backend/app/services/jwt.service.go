@@ -22,11 +22,14 @@ var retiredJWTSecretDigests = map[string]bool{
 
 // Scope is empty on dashboard sessions; agent access tokens carry
 // models.ScopeRead or models.ScopeWrite plus the OAuth client that minted them.
+// FamilyId names the refresh-token family an access token was issued with, so
+// it stops working as soon as that family is revoked.
 type JWTClaims struct {
 	UserId   int    `json:"userId"`
 	Email    string `json:"email"`
 	Scope    string `json:"scope,omitempty"`
 	ClientId string `json:"cid,omitempty"`
+	FamilyId string `json:"fid,omitempty"`
 	jwt.RegisteredClaims
 }
 
@@ -47,19 +50,24 @@ func InitJWT() error {
 }
 
 func GenerateToken(userId int, email string) (string, error) {
-	return generateToken(userId, email, "", "", 7*24*time.Hour)
+	return generateToken(userId, email, "", "", "", 7*24*time.Hour)
 }
 
 func GenerateAccessToken(userId int, email, scope, clientId string, ttl time.Duration) (string, error) {
-	return generateToken(userId, email, scope, clientId, ttl)
+	return generateToken(userId, email, scope, clientId, "", ttl)
 }
 
-func generateToken(userId int, email, scope, clientId string, ttl time.Duration) (string, error) {
+func GenerateFamilyAccessToken(userId int, email, scope, clientId, familyId string, ttl time.Duration) (string, error) {
+	return generateToken(userId, email, scope, clientId, familyId, ttl)
+}
+
+func generateToken(userId int, email, scope, clientId, familyId string, ttl time.Duration) (string, error) {
 	claims := JWTClaims{
 		UserId:   userId,
 		Email:    email,
 		Scope:    scope,
 		ClientId: clientId,
+		FamilyId: familyId,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(time.Now().Add(ttl)),
 			IssuedAt:  jwt.NewNumericDate(time.Now()),

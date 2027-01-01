@@ -58,7 +58,11 @@ func TestVerifyBearer_writeScopeOnlyForAgentWriteCredentials(t *testing.T) {
 }
 
 func mcpPost(engine *gin.Engine, token, sessionID, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(http.MethodPost, Path, strings.NewReader(body))
+	return mcpPostTo(engine, Path, token, sessionID, body)
+}
+
+func mcpPostTo(engine *gin.Engine, address, token, sessionID, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, address, strings.NewReader(body))
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
@@ -107,5 +111,40 @@ func TestGinHandler_closesIdleSessions(t *testing.T) {
 
 	if rec := mcpPost(engine, token, sessionID, `{"jsonrpc":"2.0","id":3,"method":"ping"}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("an idle session answered %d, want 404 so the client starts a new one: %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestGinHandler_projectInTheAddressIsTheDefault(t *testing.T) {
+	previous := config.Config
+	config.Config = &config.Cfg{JWTSecret: "mcpmount-test-secret-0123456789abcdefgh"}
+	t.Cleanup(func() { config.Config = previous })
+	if err := services.InitJWT(); err != nil {
+		t.Fatal(err)
+	}
+	token, err := services.GenerateAccessToken(1, "a@example.com", models.ScopeRead, "traceway-cli", 15*time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	engine := gin.New()
+	engine.Any(Path, GinHandler(engine, "test", false))
+	engine.GET("/api/projects", func(c *gin.Context) { c.JSON(http.StatusOK, []any{}) })
+
+	for address, want := range map[string]string{
+		Path + "?project=p-1": `"defaultProjectId":"p-1"`,
+		Path:                  "",
+	} {
+		initialized := mcpPostTo(engine, address, token, "", `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+		listed := mcpPostTo(engine, address, token, initialized.Header().Get("Mcp-Session-Id"), `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"list_projects","arguments":{}}}`)
+		if listed.Code != http.StatusOK {
+			t.Fatalf("%s: list_projects answered %d: %s", address, listed.Code, listed.Body.String())
+		}
+		got := strings.ReplaceAll(listed.Body.String(), `\"`, `"`)
+		if want != "" && !strings.Contains(got, want) {
+			t.Errorf("%s: list_projects names no default project: %s", address, got)
+		}
+		if want == "" && strings.Contains(got, "defaultProjectId") {
+			t.Errorf("%s: list_projects names a default project: %s", address, got)
+		}
 	}
 }

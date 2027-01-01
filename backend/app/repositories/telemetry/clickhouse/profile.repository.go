@@ -97,7 +97,7 @@ func (r *profileRepository) InsertProfilesAsync(ctx context.Context, profiles []
 func (r *profileRepository) FindGroupedByService(ctx context.Context, projectId uuid.UUID, from, to time.Time, page, pageSize int, orderBy, sortDirection, search string) ([]models.ProfileGroup, int64, error) {
 	searchClause := ""
 	if search != "" {
-		searchClause = " AND positionCaseInsensitive(service_name, ?) > 0"
+		searchClause = " AND positionCaseInsensitiveUTF8(service_name, ?) > 0"
 	}
 
 	countArgs := []interface{}{projectId, from, to}

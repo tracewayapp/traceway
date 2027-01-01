@@ -95,7 +95,7 @@ func (e *taskRepository) FindGroupedByTaskName(ctx context.Context, projectId uu
 	whereClause := "project_id = ? AND recorded_at >= ? AND recorded_at <= ?"
 	args := []interface{}{projectId, fromDate, toDate}
 	if search != "" {
-		whereClause += " AND positionCaseInsensitive(task_name, ?) > 0"
+		whereClause += " AND positionCaseInsensitiveUTF8(task_name, ?) > 0"
 		args = append(args, search)
 	}
 	switch rootFilter {

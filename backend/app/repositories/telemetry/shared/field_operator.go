@@ -37,7 +37,7 @@ func (op FieldOperator) Compare(equality, substring string) string {
 func (op FieldOperator) LogText(column, param string) string {
 	contains := "INSTR(LOWER(" + column + "), LOWER(" + param + ")) > 0"
 	if param == "?" {
-		contains = "positionCaseInsensitive(" + column + ", ?) > 0"
+		contains = "positionCaseInsensitiveUTF8(" + column + ", ?) > 0"
 	}
 	return op.Compare(column+" = "+param, contains)
 }

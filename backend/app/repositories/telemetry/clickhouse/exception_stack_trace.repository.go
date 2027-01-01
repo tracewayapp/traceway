@@ -115,7 +115,7 @@ func (e *exceptionStackTraceRepository) FindGrouped(ctx context.Context, project
 	args := []interface{}{projectId, fromDate, toDate}
 
 	if search != "" {
-		whereClause += " AND positionCaseInsensitive(e.stack_trace, ?) > 0"
+		whereClause += " AND positionCaseInsensitiveUTF8(e.stack_trace, ?) > 0"
 		args = append(args, search)
 	}
 

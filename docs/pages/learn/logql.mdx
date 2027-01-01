@@ -154,7 +154,7 @@ The following functions are available.
 - `__line__` and `__timestamp__`, the line and its time.
 - Text: `lower`, `upper`, `title`, `trim`, `trimAll`, `trimPrefix`, `trimSuffix`, `replace`, `contains`, `hasPrefix`, `hasSuffix`, `repeat`, `trunc`, `substr`, `indent`, `nindent`, `alignLeft`, `alignRight`, `default`, `count`, `regexReplaceAll`, `regexReplaceAllLiteral`, and Go's `ToLower`, `ToUpper`, `Replace`, `Trim`, `TrimLeft`, `TrimRight`, `TrimPrefix`, `TrimSuffix`, `TrimSpace`.
 - Encodings: `urlencode`, `urldecode`, `b64enc`, `b64dec`.
-- Numbers: `int`, `float64`, `add`, `sub`, `mul`, `div`, `mod`, `addf`, `subf`, `mulf`, `divf`, `max`, `min`, `maxf`, `minf`, `ceil`, `floor`, `round`.
+- Numbers: `int`, `float64`, `add`, `sub`, `mul`, `div`, `mod`, `addf`, `subf`, `mulf`, `divf`, `max`, `min`, `maxf`, `minf`, `ceil`, `floor`, `round`. All the two-argument ones except `sub`, `div` and `mod` also take more, as in `{{add 3 2 5}}`. `round` takes the decimal places to keep, as in `{{round .duration_ms 2}}`, and then the fraction that rounds up, 0.5 by default.
 - Dates: `now`, `date`, `toDate`, `toDateInZone`, `unixToTime`, `unixEpoch`, `unixEpochMillis`, `unixEpochNanos`.
 
 `| drop trace_id, span_id` removes labels and `| keep service_name, status` removes all others. Both also take matchers, as in `| drop __error__="JSONParserErr"`, which removes the label only where it has that value.

@@ -4,7 +4,7 @@
 
 - An **organization** owns projects, dashboards, teams, schedules, escalation policies and status pages. A user can belong to several organizations with a separate role in each.
 - Each **project** belongs to one organization. Members can read all of its projects. To switch projects or create one, open the project picker at the top of the sidebar. **New Project** requires an organization role of `user`, `admin` or `owner`.
-- **Frameworks**: a backend project is always **OpenTelemetry**, whatever the language. Browser projects are React, Svelte, Vue.js or jQuery, and mobile projects are Flutter, React Native, Android or iOS. Browser and mobile projects get a smaller sidebar with no endpoints, tasks, profiles, AI traces or monitors. They have Issues, Sessions, Traces, Logs, Metrics (their dashboards), SLOs, Alerts, On-Call, Connection and Data Collection, and browser projects also have Visitor Paths.
+- **Frameworks**: a backend project is always **OpenTelemetry**, whatever the language. Browser projects are React, Svelte, Vue.js or jQuery, and mobile projects are Flutter, React Native, Android or iOS. Browser and mobile projects get a smaller sidebar with no endpoints, tasks, profiles, AI traces or monitors. They have Issues, Sessions, Traces, Logs, Metrics (their dashboards), SLOs, Alerts, On-Call, SDK Setup and Data Collection, and browser projects also have Visitor Paths.
 - Start with one backend project for APIs, workers, scheduled jobs, AI calls and host metrics. Give each service a distinct `service.name`. Create one project per deployed browser app and independently released mobile app. Use separate organizations when groups must have different read access.
 
 ## Roles
@@ -58,9 +58,15 @@ Select **Overview** under the organization name in the project picker. It appear
 
 After seven days without host metrics the server list disappears. Organizations with only browser or mobile projects have neither **Servers** nor **Monitors**.
 
-## Connection (`/connection`)
+## Coding Agents
 
-Choose how to connect the current project.
+Open **Coding Agents** at the top of the project or organization sidebar to connect an agent or manage existing logins. The default is **All folders · Read only**. Under **Advanced**, **Only in one code folder** sets a default project with `?project=<project-id>`. The agent can still read every project the account can access.
+
+Each login has its own row. When names repeat, check the short ID and last sign-in or refresh time before choosing **Remove**. Removal signs out that login and leaves the server in the agent’s settings. Tokens issued before the upgrade may work for up to 15 more minutes.
+
+## SDK Setup (`/connection`)
+
+Choose how to send telemetry from your application to the current project.
 
 <!-- cli -->
 - **AI** provides a setup prompt and the command `npx skills add tracewayapp/skills --all` to install the `traceway-setup` skill.
@@ -127,4 +133,4 @@ Agents can only access specific routes. Owners and admins can look up members to
 | Task | CLI | MCP tool |
 |---|---|---|
 | List projects | `traceway projects list` | `list_projects` |
-| Pick the current project | `traceway projects use <id>` | the `project_id` param on any tool |
+| Pick the current project | `traceway projects use <id>` | Pass `project_id` on a project-scoped tool to override the default |

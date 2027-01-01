@@ -85,7 +85,7 @@ var panelTypeMap = map[string]string{
 
 var unitMap = map[string]string{
 	"percent":     "%",
-	"percentunit": "%",
+	"percentunit": "1",
 	"bytes":       "By",
 	"decbytes":    "By",
 	"deckbytes":   "KiBy",
@@ -283,6 +283,10 @@ func convertPanel(panel grafanaPanel, vars dashboardVariables) (*models.Dashboar
 	}
 	if unit := extractUnit(panel.FieldConfig); unit != "" {
 		config["unit"] = unit
+		// A gauge without a max is drawn on a 0-100 scale; "1" is a 0-1 ratio.
+		if unit == "1" && widgetType == "gauge" {
+			config["max"] = 1
+		}
 	}
 
 	configJSON, err := json.Marshal(config)

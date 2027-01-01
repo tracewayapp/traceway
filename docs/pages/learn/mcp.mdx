@@ -18,6 +18,8 @@ Every Traceway instance serves two servers:
 | `/mcp` | The [read tools](#tools), [prompts](#prompts), [resources](#prompts-and-resources) and the `traceway`, `traceway-learn` and `traceway-setup` [skills](#skills) | Any Traceway login: the browser approval or a personal access token |
 | `/mcp/write` | Everything above, plus the [write tools](#the-write-server) and the `traceway-write` skill | A write login, in an organization that allows agent writes |
 
+Add `?project=<project-id>` to either address to set the project a tool reads when your prompt names none. It is a default, not a limit: the agent can still read every project you can see.
+
 ## Run the server locally with the CLI
 
 The [`traceway` CLI](/learn/cli) contains the same server and runs it on your machine with `traceway mcp`. It replaces the remote address and the browser approval. Use it when you already work with the CLI, when your client can only start servers as commands, or when the agent should work in one project without being told which.
@@ -205,7 +207,7 @@ A tool that fails returns the same stable error codes as the CLI, in the form `e
 | The browser shows a connection error on a `localhost` address | **Finish in browser** was clicked on another device than the agent | Copy the address from the browser's address bar, or go back and click the copy button next to the URL, and [paste it into the client](/learn/ai-agents#paste-the-redirect-url-into-the-client) |
 | The client rejects the pasted URL | The code is older than 5 minutes, was already used, or belongs to an earlier login attempt | Start the login again (`claude mcp login traceway --no-browser`) and paste the new URL |
 | The approval page names the wrong account | The browser is logged in to Traceway as someone else | Click **Not you?**, log in with the right account and approve again |
-| `error=no_project` | The remote server has no selected project, or the CLI has none | Name the project in your prompt. For the local server, run `traceway projects use <project-id>` |
+| `error=no_project` | The remote server has no selected project, or the CLI has none | Name the project in your prompt. To give the remote server a default, end its address with `?project=<project-id>`. For the local server, run `traceway projects use <project-id>` |
 | `error=token_expired` | The login was revoked or ran out, or the token expired | Remote: authenticate again. Local: run `traceway login` in a terminal and reconnect. Token: create a new one and restart the server |
 | `traceway mcp` exits at once with `not logged in` | The CLI has no login on this machine | Run `traceway login` with your instance's `--url` in a terminal, then reconnect the client |
 | `TRACEWAY_TOKEN is a write token (tww_)` | A write token was given to the read-only CLI | Use a **Read only** token, or run `traceway-write mcp` |

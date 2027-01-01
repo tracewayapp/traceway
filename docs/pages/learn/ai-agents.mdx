@@ -13,23 +13,30 @@ Ask your coding agent to investigate an error, explain a slow request, or check 
 
 ## Set up from the dashboard
 
-Open a project in Traceway and select **Connection** in the sidebar. Click **Connect agent** in the box at the top. The same box appears on the dashboard while a project has no data yet, and when you set up your first projects. Once an agent is connected, the box names it and offers **Connect another tool**.
+Select **Coding Agents** at the top of the sidebar. It is on every project and organization page, and once an agent is connected it shows that agent’s logo.
 
 <picture className="agent-connection-shot" data-theme="light">
-  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" width={732} height={812} />
-  <img src="/mcp/connect-agent-desktop-light.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." width={1056} height={796} decoding="async" fetchPriority="high" />
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-light.png" width={748} height={1112} />
+  <img src="/mcp/connect-agent-desktop-light.png" alt="The Coding Agents popup beside the sidebar. Six agents to pick from, with Claude Code selected. Step 1 shows the terminal command that adds Traceway and signs in. Step 2 says to approve in the browser." width={1658} height={970} decoding="async" fetchPriority="high" />
 </picture>
 <picture className="agent-connection-shot" data-theme="dark">
-  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" width={732} height={812} />
-  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Connect dialog for Claude Code. Step 1 shows the terminal command to add Traceway. Step 2 shows how to authenticate with /mcp and approve the sign-in." width={1056} height={796} decoding="async" loading="lazy" />
+  <source media="(max-width: 640px)" srcSet="/mcp/connect-agent-mobile-dark.png" width={748} height={1112} />
+  <img src="/mcp/connect-agent-desktop-dark.png" alt="The Coding Agents popup beside the sidebar. Six agents to pick from, with Claude Code selected. Step 1 shows the terminal command that adds Traceway and signs in. Step 2 says to approve in the browser." width={1658} height={970} decoding="async" loading="lazy" />
 </picture>
 
-Pick your coding tool in the dialog. Your agent gets read-only access across all your organizations. You don’t need to share a password or project token.
+1. Pick your agent and run the command, or click the install button. This adds Traceway for every folder you work in.
+2. Check the account, organizations and requested access in the browser window that opens, click **Approve**, then **Finish in browser**.
 
-1. Add Traceway using the command, install button or server URL shown for your tool. If you prefer to have your agent do the setup, select **Use a prompt instead** where available, then copy and send the prompt to your agent.
-2. Follow the sign-in instructions for your tool. In Claude Code, type `/mcp`, select the Traceway server and choose **Authenticate**. Check the account, organizations and requested access in your browser before clicking **Approve**.
+Your agent gets read-only access across all your organizations. You don’t need to share a password or project token. The popup shows the agent as soon as it signs in. Ask it **Which Traceway projects can you see?**
 
-The dialog shows the connected tool automatically. Ask your agent **Which Traceway projects can you see?**
+**Advanced** holds two more ways to set up:
+
+- **Only in one code folder** gives your agent Traceway only when you work in that folder, and starts it with the project you have open. The address then ends in `?project=<project-id>`. It sets where the agent starts, not what it may read: the login still reaches every project you can see.
+- **Let the agent set itself up** gives you one prompt to paste into the agent instead of a command.
+
+### Remove an agent
+
+Open **Coding Agents**, click **Remove** next to the agent and confirm with **Remove Connection**. It loses access right away. The entry in the agent’s own settings stays until you delete it there, in Claude Code with `claude mcp remove traceway`.
 
 For the CLI, write access or a self-hosted instance behind a proxy, follow the steps below and see [Agent Write Access](/learn/agent-write-access).
 
@@ -41,16 +48,16 @@ The client only needs the address of your instance followed by `/mcp`.
 <Tabs.Tab>
 
 ```bash
-claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp
+claude mcp add --transport http --scope user traceway https://cloud.tracewayapp.com/mcp
 claude mcp login traceway --no-browser
 ```
 
-The second command prints the address of the approval page and waits for you to paste the result back. It works the same whether Claude Code runs on your laptop, over SSH or in a container, and you can open the address on any device, your phone included.
+`--scope user` adds Traceway for every folder you work in. Leave it out to add it only in the folder you run the command in. The second command prints the address of the approval page and waits for you to paste the result back. It works the same whether Claude Code runs on your laptop, over SSH or in a container, and you can open the address on any device, your phone included.
 
 </Tabs.Tab>
 <Tabs.Tab>
 
-Add the server to `.cursor/mcp.json`:
+Add the server to `~/.cursor/mcp.json`, or to `.cursor/mcp.json` in a repository to use it only there:
 
 ```json
 {

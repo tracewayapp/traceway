@@ -5,6 +5,7 @@ import type { AgentConnection } from '$lib/utils/agent-connect';
 const get = vi.fn<(path: string) => Promise<AgentConnection[]>>();
 vi.mock('$lib/api', () => ({ api: { get: (path: string) => get(path) } }));
 
+import { codingAgents } from '$lib/state/coding-agents.svelte';
 import ConnectAgentBanner from './connect-agent-banner.svelte';
 
 const cursor: AgentConnection = {
@@ -16,32 +17,26 @@ const cursor: AgentConnection = {
 };
 
 beforeEach(() => {
-	localStorage.clear();
 	get.mockReset();
+	codingAgents.reset();
 });
 
 afterEach(cleanup);
 
-it('invites a user without agents and opens the setup steps on request', async () => {
+it('invites a user without agents and opens the Coding Agents popup', async () => {
 	get.mockResolvedValue([]);
 	render(ConnectAgentBanner);
 	expect(await screen.findByText("Haven't connected your coding agent yet?")).toBeTruthy();
-	expect(screen.queryByRole('button', { name: 'Coding tool' })).toBeNull();
-
+	expect(codingAgents.open).toBe(false);
 	await fireEvent.click(screen.getByRole('button', { name: 'Connect agent' }));
-	expect(await screen.findByRole('button', { name: 'Coding tool' })).toBeTruthy();
-	expect(screen.getByRole('alertdialog', { name: 'Connect your coding agent' })).toBeTruthy();
-
-	await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-	// Bits UI restores scrolling on a timer that needs the test document.
-	await waitFor(() => expect(document.body.style.overflow).toBe(''));
+	await waitFor(() => expect(codingAgents.open).toBe(true));
 });
 
 it('turns into a quiet confirmation once an agent is connected', async () => {
 	get.mockResolvedValue([cursor]);
 	render(ConnectAgentBanner);
 	expect(await screen.findByText('Connected: Cursor.')).toBeTruthy();
-	expect(screen.getByRole('button', { name: 'Connect another tool' })).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Connect another agent' })).toBeTruthy();
 	expect(screen.queryByText("Haven't connected your coding agent yet?")).toBeNull();
 });
 

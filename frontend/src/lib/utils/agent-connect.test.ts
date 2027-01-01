@@ -1,10 +1,12 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+	AGENT_TOOL_IDS,
 	agentConnectionName,
+	agentConnectionTool,
 	agentMcpUrl,
-	agentPrompt,
+	agentProjectMcpUrl,
+	agentSetup,
 	cursorInstallLink,
-	newAgentConnections,
 	readAgentTool,
 	vscodeInstallLink,
 	type AgentConnection
@@ -57,22 +59,46 @@ describe('install links', () => {
 	});
 });
 
-describe('agentPrompt', () => {
+describe('agentSetup', () => {
 	const url = 'https://traceway.example.org/team/mcp';
+	const folderUrl = agentProjectMcpUrl(url, 'p-1');
+	beforeEach(() => vi.stubGlobal('__CLOUD_MODE__', false));
+	afterEach(() => vi.unstubAllGlobals());
 
-	it.each(['claude-code', 'cursor', 'vscode', 'codex', 'other'] as const)(
-		'is complete for %s: read-only, the read endpoint and a check',
-		(tool) => {
-			const prompt = agentPrompt(tool, url)!;
-			expect(prompt).toContain(url);
-			expect(prompt).toContain('read-only');
-			expect(prompt).toContain('list_projects');
-			expect(prompt).not.toMatch(/\/mcp\/write|llm\.txt|https?:\/\/tracewayapp\.com/);
+	it.each(AGENT_TOOL_IDS)('gives %s the read endpoint, both ways and in both scopes', (tool) => {
+		for (const [address, project] of [
+			[url, undefined],
+			[folderUrl, 'Shop']
+		] as const) {
+			const setup = agentSetup(tool, address, project);
+			const target = setup.code ?? decodeURIComponent(setup.link!.href);
+			if (tool === 'cursor' && setup.link) {
+				expect(atob(new URL(setup.link.href).searchParams.get('config')!)).toContain(address);
+			} else {
+				expect(target).toContain(address);
+			}
+			expect(setup.prompt).toContain(address);
+			expect(setup.prompt).toContain('read-only');
+			expect(setup.prompt).toContain('list_projects');
+			expect(setup.prompt + target).not.toMatch(/\/mcp\/write|llm\.txt/);
+			expect(setup.title.includes('Shop code folder')).toBe(project !== undefined);
 		}
-	);
+	});
 
-	it('has none for the Claude app, which takes the URL in its settings', () => {
-		expect(agentPrompt('claude-app', url)).toBeNull();
+	it('quotes the address in commands, which a shell would otherwise expand at the ?', () => {
+		expect(agentSetup('claude-code', folderUrl, 'Shop').code).toContain(`"${folderUrl}"`);
+	});
+
+	it('writes valid configuration files for one folder', () => {
+		expect(JSON.parse(agentSetup('vscode', folderUrl, 'Shop').code!)).toEqual({
+			servers: { traceway: { type: 'http', url: folderUrl } }
+		});
+		expect(JSON.parse(agentSetup('opencode', folderUrl, 'Shop').code!).mcp).toEqual({
+			traceway: { type: 'remote', url: folderUrl }
+		});
+		expect(agentSetup('codex', folderUrl, 'Shop').code).toBe(
+			`[mcp_servers.traceway]\nurl = "${folderUrl}"`
+		);
 	});
 });
 
@@ -87,11 +113,16 @@ describe('readAgentTool', () => {
 		expect(readAgentTool('codex')).toBe('vscode');
 	});
 
+	it('ignores a saved tool that is no longer offered', () => {
+		localStorage.setItem('traceway_agent_tool', 'claude-app');
+		expect(readAgentTool('unknown')).toBe('claude-code');
+	});
+
 	it('falls back to the saved tool, then Claude Code, when the skill agent has no match', () => {
 		localStorage.removeItem('traceway_agent_tool');
-		expect(readAgentTool('opencode')).toBe('claude-code');
+		expect(readAgentTool('unknown')).toBe('claude-code');
 		localStorage.setItem('traceway_agent_tool', 'cursor');
-		expect(readAgentTool('opencode')).toBe('cursor');
+		expect(readAgentTool('unknown')).toBe('cursor');
 	});
 });
 
@@ -104,12 +135,11 @@ describe('connections', () => {
 		expect(agentConnectionName(connection('c'))).toBe('MCP client');
 	});
 
-	it('reports only families that were not there before, newest first', () => {
-		const fresh = newAgentConnections(new Set(['old']), [
-			connection('old', { lastActiveAt: '2026-12-18T12:00:00Z' }),
-			connection('first', { lastActiveAt: '2026-12-18T10:00:00Z' }),
-			connection('second', { lastActiveAt: '2026-12-18T11:00:00Z' })
-		]);
-		expect(fresh.map((c) => c.id)).toEqual(['second', 'first']);
+	it('recognizes the tool behind a connection for its logo', () => {
+		const tool = (clientName: string) => agentConnectionTool(connection('a', { clientName }));
+		expect(tool('Claude Code (traceway)')).toBe('claude-code');
+		expect(tool('Visual Studio Code')).toBe('vscode');
+		expect(tool('opencode')).toBe('opencode');
+		expect(tool('Some MCP client')).toBeNull();
 	});
 });

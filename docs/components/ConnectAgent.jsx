@@ -222,7 +222,7 @@ export function ConnectAgent({ manualHref = "#step-1-add-the-server-to-your-mcp-
       ) : null}
 
       <div className="connect-agent-foot">
-        <span>The dashboard shows when your agent connects: <strong>Connection → Connect agent</strong>.</span>
+        <span>The dashboard shows when your agent connects, under <strong>Coding Agents</strong> in the sidebar.</span>
         <a href={manualHref}>Manual steps {manualHref.startsWith("#") ? "↓" : "→"}</a>
       </div>
     </section>

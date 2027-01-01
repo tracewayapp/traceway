@@ -2,7 +2,7 @@
 // (frontend/src/lib/utils/agent-connect.ts and the conn_agent_* messages). The docs keep a copy
 // in docs/components/agent-tools.js; change all three together.
 
-export type AgentToolId = "claude-code" | "cursor" | "vscode" | "codex" | "claude-app" | "other";
+export type AgentToolId = "claude-code" | "cursor" | "vscode" | "codex" | "opencode" | "claude-app" | "other";
 
 export type AgentTool = { id: AgentToolId; name: string; icon: string | null; evenOdd?: boolean };
 
@@ -28,6 +28,12 @@ export const AGENT_TOOLS: AgentTool[] = [
     evenOdd: true,
     icon: "M8.086.457a6.105 6.105 0 013.046-.415c1.333.153 2.521.72 3.564 1.7a.117.117 0 00.107.029c1.408-.346 2.762-.224 4.061.366l.063.03.154.076c1.357.703 2.33 1.77 2.918 3.198.278.679.418 1.388.421 2.126a5.655 5.655 0 01-.18 1.631.167.167 0 00.04.155 5.982 5.982 0 011.578 2.891c.385 1.901-.01 3.615-1.183 5.14l-.182.22a6.063 6.063 0 01-2.934 1.851.162.162 0 00-.108.102c-.255.736-.511 1.364-.987 1.992-1.199 1.582-2.962 2.462-4.948 2.451-1.583-.008-2.986-.587-4.21-1.736a.145.145 0 00-.14-.032c-.518.167-1.04.191-1.604.185a5.924 5.924 0 01-2.595-.622 6.058 6.058 0 01-2.146-1.781c-.203-.269-.404-.522-.551-.821a7.74 7.74 0 01-.495-1.283 6.11 6.11 0 01-.017-3.064.166.166 0 00.008-.074.115.115 0 00-.037-.064 5.958 5.958 0 01-1.38-2.202 5.196 5.196 0 01-.333-1.589 6.915 6.915 0 01.188-2.132c.45-1.484 1.309-2.648 2.577-3.493.282-.188.55-.334.802-.438.286-.12.573-.22.861-.304a.129.129 0 00.087-.087A6.016 6.016 0 015.635 2.31C6.315 1.464 7.132.846 8.086.457zm-.804 7.85a.848.848 0 00-1.473.842l1.694 2.965-1.688 2.848a.849.849 0 001.46.864l1.94-3.272a.849.849 0 00.007-.854l-1.94-3.393zm5.446 6.24a.849.849 0 000 1.695h4.848a.849.849 0 000-1.696h-4.848z",
   },
+  {
+    id: "opencode",
+    name: "OpenCode",
+    evenOdd: true,
+    icon: "M22 24H2V0h20zM17 4.8H7v14.4h10z",
+  },
   { id: "claude-app", name: "Claude app", icon: CLAUDE_ICON },
   { id: "other", name: "Other", icon: null },
 ];
@@ -47,14 +53,16 @@ export type AgentSetup = {
 const PROMPT_END = "When I've approved the sign-in, call list_projects and tell me the project names.\nDon't install anything else.";
 
 export function agentSetup(id: AgentToolId, mcpUrl: string): AgentSetup {
-  const claudeCode = `claude mcp add --transport http traceway ${mcpUrl}`;
-  const codex = `codex mcp add traceway --url ${mcpUrl}`;
+  const claudeCode = `claude mcp add --transport http --scope user traceway "${mcpUrl}"`;
+  const codex = `codex mcp add traceway --url "${mcpUrl}"`;
+  const openCode = `opencode mcp add traceway --url "${mcpUrl}"`;
+  const approve = "Approve in the browser window that opens, then select Finish in browser.";
   const followAgent = "Follow your agent’s instructions, then approve in your browser.";
   switch (id) {
     case "claude-code":
       return {
-        step1: { kind: "copy", title: "Run in your terminal", value: claudeCode, action: "Copy command", command: true },
-        approve: "Type `/mcp` in Claude Code and choose traceway → Authenticate. Approve in your browser.",
+        step1: { kind: "copy", title: "Run in your terminal", value: `${claudeCode} && claude mcp login traceway`, action: "Copy command", command: true },
+        approve,
         prompt: `Connect yourself to Traceway with read-only access.\nRun: ${claudeCode}\nIf a server named traceway already exists, name this one traceway-read instead.\nThen tell me to type /mcp, choose the server and select Authenticate.\n${PROMPT_END}`,
         promptApprove: "Type `/mcp` in Claude Code, select the new server and choose Authenticate. Approve in your browser.",
         promptTitle: "Paste into Claude Code",
@@ -62,7 +70,7 @@ export function agentSetup(id: AgentToolId, mcpUrl: string): AgentSetup {
     case "codex":
       return {
         step1: { kind: "copy", title: "Run in your terminal", value: codex, action: "Copy command", command: true },
-        approve: "Approve in your browser. If it doesn’t open, run `codex mcp login traceway`.",
+        approve: `${approve} If it doesn’t open, run \`codex mcp login traceway\`.`,
         prompt: `Connect yourself to Traceway with read-only access.\nRun: ${codex}\nIf a server named traceway already exists, name this one traceway-read instead.\nIf the sign-in doesn't start, run: codex mcp login traceway\n${PROMPT_END}`,
         promptApprove: followAgent,
         promptTitle: "Paste into Codex",
@@ -76,7 +84,7 @@ export function agentSetup(id: AgentToolId, mcpUrl: string): AgentSetup {
           href: `cursor://anysphere.cursor-deeplink/mcp/install?name=traceway&config=${encodeURIComponent(config)}`,
         },
         approve: "Go to Cursor Settings → MCP, select Connect next to traceway and approve in your browser.",
-        prompt: `Connect yourself to Traceway with read-only access.\nAdd this server to .cursor/mcp.json and keep the servers already there:\n${JSON.stringify({ mcpServers: { traceway: { url: mcpUrl } } })}\nThen tell me to click Connect next to traceway in Cursor Settings → MCP.\n${PROMPT_END}`,
+        prompt: `Connect yourself to Traceway with read-only access.\nAdd this server to ~/.cursor/mcp.json and keep the servers already there:\n${JSON.stringify({ mcpServers: { traceway: { url: mcpUrl } } }, null, 2)}\nThen tell me to click Connect next to traceway in Cursor Settings → MCP.\n${PROMPT_END}`,
         promptApprove: followAgent,
         promptTitle: "Paste into Cursor",
       };
@@ -89,9 +97,17 @@ export function agentSetup(id: AgentToolId, mcpUrl: string): AgentSetup {
           href: `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: "traceway", type: "http", url: mcpUrl }))}`,
         },
         approve: "Start the server when prompted, then approve in your browser.",
-        prompt: `Connect yourself to Traceway with read-only access.\nAdd an HTTP MCP server named traceway at ${mcpUrl} to .vscode/mcp.json and keep the servers already there.\nThen tell me to start it and approve the sign-in.\n${PROMPT_END}`,
+        prompt: `Connect yourself to Traceway with read-only access.\nAdd an HTTP MCP server named traceway at ${mcpUrl} to the mcp.json of my VS Code user profile and keep the servers already there.\nThen tell me to start it and approve the sign-in.\n${PROMPT_END}`,
         promptApprove: followAgent,
         promptTitle: "Paste into VS Code",
+      };
+    case "opencode":
+      return {
+        step1: { kind: "copy", title: "Run in your terminal", value: `${openCode} && opencode mcp auth traceway`, action: "Copy command", command: true },
+        approve,
+        prompt: `Connect yourself to Traceway with read-only access.\nRun: ${openCode}\nIf a server named traceway already exists, name this one traceway-read instead.\nThen tell me to run this in a terminal and approve the sign-in: opencode mcp auth traceway\nWhen I've done that, tell me to restart you and ask you to call list_projects.\nDon't install anything else.`,
+        promptApprove: followAgent,
+        promptTitle: "Paste into OpenCode",
       };
     case "claude-app":
       return {
@@ -119,7 +135,7 @@ export function agentSetup(id: AgentToolId, mcpUrl: string): AgentSetup {
           note: "Add a remote MCP server with Streamable HTTP and OAuth.",
         },
         approve: "Select Connect or Sign in, then approve in your browser.",
-        prompt: `Connect yourself to Traceway with read-only access.\nAdd a remote MCP server named traceway at ${mcpUrl} (Streamable HTTP, OAuth sign-in).\nThen tell me how to start the sign-in in this tool.\n${PROMPT_END}`,
+        prompt: `Connect yourself to Traceway with read-only access.\nAdd a remote MCP server named traceway at ${mcpUrl} (Streamable HTTP, OAuth sign-in).\nPut it in your global config, so it works in every folder, and keep the servers already there.\nThen tell me how to start the sign-in in this tool.\n${PROMPT_END}`,
         promptApprove: followAgent,
         promptTitle: "Paste into your agent",
       };

@@ -443,6 +443,18 @@
 	color: oklch(0.279 0.077 45.635 / 85%);
 }
 
+/* The menu fades out where it is cut off. `scrollFade` sets both sizes, and 0 means no fade. */
+.sidebar-fade {
+	scroll-padding-block: 32px;
+	mask-image: linear-gradient(
+		to bottom,
+		transparent 0,
+		#000 var(--fade-top, 0px),
+		#000 calc(100% - var(--fade-bottom, 0px)),
+		transparent 100%
+	);
+}
+
 /* Sidebar scrollbar: thin macOS-style overlay thumb instead of the platform default.
    Chrome 121+ and Firefox use scrollbar-width/scrollbar-color (which disable the
    -webkit-scrollbar rules); Safari and older Chromium use the -webkit rules. */

@@ -17,6 +17,7 @@
 	import ManualProjectsEditor from './manual-projects-editor.svelte';
 	import PartyIcon from './party-icon.svelte';
 	import ConnectAgentBanner from './connect-agent-banner.svelte';
+	import CodingAgentsDialog from '$lib/components/coding-agents/coding-agents-dialog.svelte';
 	import * as m from '$lib/paraglide/messages';
 
 	let {
@@ -153,6 +154,7 @@
 	{/if}
 
 	<ConnectAgentBanner class="mt-6" />
+	<CodingAgentsDialog />
 
 	{#if holdsPage && newProjects.length > 0 && !celebrating}
 		<div class="flex justify-end pt-2">

@@ -79,6 +79,7 @@ type sourceShape struct {
 type configShape struct {
 	Sources []sourceShape `json:"sources"`
 	Unit    string        `json:"unit"`
+	Max     *float64      `json:"max"`
 	ColSpan int           `json:"colSpan"`
 	Size    string        `json:"size"`
 }
@@ -238,6 +239,46 @@ func TestConvertApiWrappedDashboard(t *testing.T) {
 	}
 	if result.Name != "Wrapped" || len(result.Definition.Widgets) != 1 {
 		t.Errorf("unexpected result: name %q, %d widgets", result.Name, len(result.Definition.Widgets))
+	}
+}
+
+// Grafana's percentunit is a 0-1 ratio and percent is 0-100. A gauge without a max
+// is drawn on a 0-100 scale, so a ratio needs its own.
+func TestConvertPercentUnits(t *testing.T) {
+	tests := []struct {
+		panelType, unit string
+		wantUnit        string
+		wantMax         float64
+	}{
+		{"timeseries", "percentunit", "1", 0},
+		{"stat", "percentunit", "1", 0},
+		{"gauge", "percentunit", "1", 1},
+		{"bargauge", "percentunit", "1", 1},
+		{"timeseries", "percent", "%", 0},
+		{"gauge", "percent", "%", 0},
+		{"gauge", "short", "", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.panelType+"/"+tt.unit, func(t *testing.T) {
+			raw := `{"panels": [{"type": "` + tt.panelType + `", "title": "Availability", "fieldConfig": {"defaults": {"unit": "` + tt.unit + `"}}, "targets": [{"expr": "avg(up)"}]}]}`
+			result, err := Convert([]byte(raw))
+			if err != nil {
+				t.Fatalf("Convert: %v", err)
+			}
+			if len(result.Definition.Widgets) != 1 {
+				t.Fatalf("got %d widgets, warnings %v", len(result.Definition.Widgets), result.Warnings)
+			}
+			cfg := parseConfig(t, result.Definition.Widgets[0].Config)
+			if cfg.Unit != tt.wantUnit {
+				t.Errorf("unit = %q, want %q", cfg.Unit, tt.wantUnit)
+			}
+			switch {
+			case tt.wantMax == 0 && cfg.Max != nil:
+				t.Errorf("max = %v, want none", *cfg.Max)
+			case tt.wantMax != 0 && (cfg.Max == nil || *cfg.Max != tt.wantMax):
+				t.Errorf("max = %v, want %v", cfg.Max, tt.wantMax)
+			}
+		})
 	}
 }
 

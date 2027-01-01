@@ -44,7 +44,7 @@ func TestAgentConnections_listsLiveFamiliesOfTheCaller(t *testing.T) {
 	insert("twr_mcp_new", "fam-mcp", f.userId, "dcr-claude", models.ScopeRead, later)
 	insert("twr_cli", "fam-cli", f.userId, "traceway-cli-write", models.ScopeWrite, later)
 	insert("twr_revoked", "fam-revoked", f.userId, "traceway-cli", models.ScopeRead, later)
-	if err := transactional.RefreshTokenRepository.RevokeFamily(db.DB, "fam-revoked"); err != nil {
+	if err := authserver.RevokeByToken(t.Context(), "twr_revoked"); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
 	insert("twr_expired", "fam-expired", f.userId, "traceway-cli", models.ScopeRead, time.Now().Add(-time.Minute))

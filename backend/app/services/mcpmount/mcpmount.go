@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"time"
 
@@ -32,15 +33,24 @@ const patExpiryHorizon = time.Hour
 // the client initializes a new one. A var so the test can shorten it.
 var sessionIdleTimeout = time.Hour
 
+// RFC 9728 clients compare the metadata resource with the exact server URL.
+// Losing the project here makes VS Code fall back to the origin's read and write scopes.
+func ResourcePath(path, project string) string {
+	if project == "" {
+		return path
+	}
+	return path + "?project=" + url.QueryEscape(project)
+}
+
 // GinHandler serves the read-only server at Path, or with write set the server
 // at WritePath that also registers the mutating tools and refuses tokens
 // without the write scope.
 func GinHandler(engine *gin.Engine, version string, write bool) gin.HandlerFunc {
 	path := Path
-	var requiredScopes []string
+	scope := models.ScopeRead
 	if write {
 		path = WritePath
-		requiredScopes = []string{models.ScopeWrite}
+		scope = models.ScopeWrite
 	}
 
 	loopback := client.New(
@@ -63,8 +73,8 @@ func GinHandler(engine *gin.Engine, version string, write bool) gin.HandlerFunc 
 	return func(c *gin.Context) {
 		issuer := authserver.IssuerBaseURLFromRequest(c)
 		requireBearer := auth.RequireBearerToken(verifyBearer, &auth.RequireBearerTokenOptions{
-			ResourceMetadataURL: issuer + "/.well-known/oauth-protected-resource" + path,
-			Scopes:              requiredScopes,
+			ResourceMetadataURL: issuer + "/.well-known/oauth-protected-resource" + ResourcePath(path, c.Query("project")),
+			Scopes:              []string{scope},
 		})
 		requireBearer(streamable).ServeHTTP(c.Writer, c.Request)
 		c.Abort()

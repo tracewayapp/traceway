@@ -96,7 +96,10 @@ func (r *refreshTokenRepository) MarkUsedIfUnused(ex lit.Executor, token string,
 	return res.RowsAffected()
 }
 
-func (r *refreshTokenRepository) RevokeFamily(ex lit.Executor, familyId string) error {
+func (r *refreshTokenRepository) RevokeFamily(tx *sql.Tx, familyId string) error {
+	if err := db.LockRefreshTokenFamily(tx, familyId); err != nil {
+		return err
+	}
 	query, args, err := lit.ParseNamedQuery(
 		db.Driver,
 		"UPDATE refresh_tokens SET revoked = :revoked WHERE family_id = :family",
@@ -105,13 +108,16 @@ func (r *refreshTokenRepository) RevokeFamily(ex lit.Executor, familyId string) 
 	if err != nil {
 		return err
 	}
-	_, err = ex.Exec(query, args...)
+	_, err = tx.Exec(query, args...)
 	return err
 }
 
 // RevokeFamilyOfUser signs one connection out and reports whether there was
 // one: an id that is unknown, already revoked or another user's changes nothing.
-func (r *refreshTokenRepository) RevokeFamilyOfUser(ex lit.Executor, familyId string, userId int) (bool, error) {
+func (r *refreshTokenRepository) RevokeFamilyOfUser(tx *sql.Tx, familyId string, userId int) (bool, error) {
+	if err := db.LockRefreshTokenFamily(tx, familyId); err != nil {
+		return false, err
+	}
 	query, args, err := lit.ParseNamedQuery(
 		db.Driver,
 		"UPDATE refresh_tokens SET revoked = :revoked WHERE family_id = :family AND user_id = :user_id AND revoked = :active",
@@ -120,7 +126,7 @@ func (r *refreshTokenRepository) RevokeFamilyOfUser(ex lit.Executor, familyId st
 	if err != nil {
 		return false, err
 	}
-	res, err := ex.Exec(query, args...)
+	res, err := tx.Exec(query, args...)
 	if err != nil {
 		return false, err
 	}

@@ -62,7 +62,7 @@ func (r *aiTraceRepository) FindGroupedByTraceName(ctx context.Context, projectI
 	args := []interface{}{projectId, fromDate, toDate}
 
 	if search != "" {
-		whereClause += " AND positionCaseInsensitive(trace_name, ?) > 0"
+		whereClause += " AND positionCaseInsensitiveUTF8(trace_name, ?) > 0"
 		args = append(args, search)
 	}
 	switch rootFilter {
@@ -358,7 +358,7 @@ func (r *aiTraceRepository) FindConversations(ctx context.Context, projectId uui
 	var rowArgs []interface{}
 	if search != "" {
 		rowPredicates = append(rowPredicates,
-			"(positionCaseInsensitive(conversation_id, ?) > 0 OR positionCaseInsensitive(user_id, ?) > 0 OR positionCaseInsensitive(model, ?) > 0 OR positionCaseInsensitive(tool_names, ?) > 0 OR positionCaseInsensitive(flagged_terms, ?) > 0)")
+			"(positionCaseInsensitiveUTF8(conversation_id, ?) > 0 OR positionCaseInsensitiveUTF8(user_id, ?) > 0 OR positionCaseInsensitiveUTF8(model, ?) > 0 OR positionCaseInsensitiveUTF8(tool_names, ?) > 0 OR positionCaseInsensitiveUTF8(flagged_terms, ?) > 0)")
 		rowArgs = append(rowArgs, search, search, search, search, search)
 	}
 	if userId != "" {
@@ -512,7 +512,7 @@ func (r *aiTraceRepository) FindUserStats(ctx context.Context, projectId uuid.UU
 	whereClause := "project_id = ? AND recorded_at >= ? AND recorded_at <= ? AND user_id != '' AND conversation_id != ''"
 	args := []interface{}{projectId, fromDate, toDate}
 	if search != "" {
-		whereClause += " AND positionCaseInsensitive(user_id, ?) > 0"
+		whereClause += " AND positionCaseInsensitiveUTF8(user_id, ?) > 0"
 		args = append(args, search)
 	}
 

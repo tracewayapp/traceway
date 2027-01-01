@@ -111,7 +111,7 @@ func endpointFilterClause(col, search, rootFilter, methodFilter string) (string,
 	clause := ""
 	var args []interface{}
 	if search != "" {
-		clause += " AND positionCaseInsensitive(" + col + "endpoint, ?) > 0"
+		clause += " AND positionCaseInsensitiveUTF8(" + col + "endpoint, ?) > 0"
 		args = append(args, search)
 	}
 	switch rootFilter {

@@ -412,7 +412,7 @@ func (r *logRecordRepository) buildWhere(params shared.LogSearchParams) (string,
 			if f.Exclude {
 				op = "= 0"
 			}
-			clauses = append(clauses, "positionCaseInsensitive("+col+"[?], ?) "+op)
+			clauses = append(clauses, "positionCaseInsensitiveUTF8("+col+"[?], ?) "+op)
 		} else {
 			op := "="
 			if f.Exclude {

@@ -338,7 +338,9 @@ func stripAnsi(s string) string {
 	if len(s) > 2000 {
 		s = s[:2000]
 	}
-	return s
+	// Byte cuts here and in Run can split a character, and Postgres rejects
+	// the whole run when its error message is not valid UTF-8.
+	return strings.ToValidUTF8(s, "")
 }
 
 func firstOutputLines(output string, n int) string {

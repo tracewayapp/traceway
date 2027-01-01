@@ -31,12 +31,16 @@
 		)}
 	>
 		<div class="flex min-w-0 flex-1 items-start gap-3">
-			{#if names}
+			{#if codingAgents.unavailable}
+				<p class="text-sm text-muted-foreground" role="status">
+					{m.conn_agent_status_unavailable()}
+				</p>
+			{:else if names}
 				<CircleCheck
 					class="mt-0.5 size-5 shrink-0 text-green-600 dark:text-green-500"
 					aria-hidden="true"
 				/>
-				<p class="min-w-0 text-sm">
+				<p class="min-w-0 text-sm [overflow-wrap:anywhere]">
 					<span class="font-medium">{m.conn_agent_banner_connected({ names })}</span>
 					<span class="text-muted-foreground">{m.conn_agent_banner_connected_desc()}</span>
 				</p>
@@ -54,7 +58,7 @@
 			class={cn('ml-8 shrink-0 self-start sm:ml-0 sm:self-auto', names && 'h-auto px-0')}
 			onclick={openPopup}
 		>
-			{names ? m.conn_agent_banner_another() : m.conn_agent_banner_button()}
+			{names ? m.conn_agent_banner_manage() : m.conn_agent_banner_button()}
 		</Button>
 	</div>
 {/if}

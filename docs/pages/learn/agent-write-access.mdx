@@ -46,7 +46,7 @@ Open the printed address in a browser and approve the connection. Paste the redi
 </Tabs.Tab>
 <Tabs.Tab>
 
-Add the server to `.cursor/mcp.json`:
+Merge this entry into `.cursor/mcp.json` for one folder, or `~/.cursor/mcp.json` for all folders.
 
 ```json
 {
@@ -58,10 +58,12 @@ Add the server to `.cursor/mcp.json`:
 }
 ```
 
+In **Customize** or **Cursor Settings → MCP**, enable `traceway-write` and select **Connect**.
+
 </Tabs.Tab>
 <Tabs.Tab>
 
-Any client that supports streamable HTTP servers with OAuth takes the same URL:
+For browser sign-in, use a client that supports Streamable HTTP, OAuth with PKCE and either dynamic client registration or a client ID already registered with Traceway.
 
 ```
 https://cloud.tracewayapp.com/mcp/write
@@ -78,7 +80,7 @@ If you self-host Traceway, use your server’s hostname in place of `cloud.trace
 
 If the approval page shows a redirect URL, [paste it into your client](/learn/ai-agents#paste-the-redirect-url-into-the-client).
 
-Name the project in your prompt or ask the agent to list your projects. The remote server has no default project. Traceway checks the organization setting and your permissions on each write.
+Name the project in your prompt or ask the agent to list your projects. To set a default, use `/mcp/write?project=<project-id>`. The agent can still select another project. Traceway checks the organization setting and your permissions on each write.
 
 In Claude Code the skill shows up as `/traceway-write:traceway-write`. If your agent does not list it, see [the alternative](#alternative-the-write-cli-and-skill) below.
 

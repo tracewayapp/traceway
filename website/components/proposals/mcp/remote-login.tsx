@@ -3,6 +3,7 @@ import Image from "next/image";
 import { ArrowRight, Check } from "lucide-react";
 
 import { Terminal } from "@/components/terminal";
+import { claudeCodeCommands } from "@/lib/agent-tools";
 
 // P12 (v13-s05): the --no-browser login from docs/pages/learn/ai-agents.mdx, with the consent page
 // (docs/public/mcp/mcp-consent.png) pinned to the terminal.
@@ -14,6 +15,7 @@ const FACTS = [
 ];
 
 export function RemoteLogin() {
+  const { add, login } = claudeCodeCommands();
   return (
     <section
       data-proposal="mcp-remote-login"
@@ -62,12 +64,11 @@ export function RemoteLogin() {
             lines={[
               {
                 type: "cmd",
-                content:
-                  "$ claude mcp add --transport http --scope user traceway https://cloud.tracewayapp.com/mcp",
+                content: `$ ${add}`,
               },
               {
                 type: "cmd",
-                content: "$ claude mcp login traceway --no-browser",
+                content: `$ ${login} --no-browser`,
               },
               {
                 type: "mute",

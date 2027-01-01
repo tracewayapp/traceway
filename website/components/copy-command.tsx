@@ -9,11 +9,13 @@ export function CopyCommand({
   label,
   className,
   size = "default",
+  wrap = false,
 }: {
   command: string;
   label?: string;
   className?: string;
   size?: "default" | "lg";
+  wrap?: boolean;
 }) {
   const [copied, setCopied] = useState(false);
 
@@ -45,7 +47,16 @@ export function CopyCommand({
           $
         </span>
       )}
-      <span className="flex-1 truncate text-fg-0">{label ?? command}</span>
+      <span className={cn("min-w-0 flex-1 text-fg-0", wrap ? "text-balance" : "truncate")}>
+        {wrap
+          ? (label ?? command).split(" ").map((word, i) => (
+              <span key={i}>
+                {i ? " " : ""}
+                <span className="inline-block max-w-full align-top [overflow-wrap:anywhere]">{word}</span>
+              </span>
+            ))
+          : label ?? command}
+      </span>
       <span
         className={cn(
           "grid shrink-0 place-items-center rounded-md border border-hair bg-ink-2 transition-colors",

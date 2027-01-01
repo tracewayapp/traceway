@@ -23,6 +23,24 @@ beforeEach(() => {
 
 afterEach(cleanup);
 
+it('loads immediately after reset and ignores a late answer from the previous session', async () => {
+	const old = Promise.withResolvers<AgentConnection[]>();
+	const current = Promise.withResolvers<AgentConnection[]>();
+	get.mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+	const staleRefresh = codingAgents.refresh();
+	codingAgents.reset();
+	render(ConnectAgentBanner);
+	expect(get).toHaveBeenCalledTimes(2);
+	old.resolve([cursor]);
+	await staleRefresh;
+	expect(codingAgents.connections).toEqual([]);
+	await codingAgents.refresh();
+	expect(get).toHaveBeenCalledTimes(2);
+	current.reject(new Error('offline'));
+	expect(await screen.findByRole('button', { name: 'Connect agent' })).toBeTruthy();
+	expect(screen.queryByText(/Cursor/)).toBeNull();
+});
+
 it('invites a user without agents and opens the Coding Agents popup', async () => {
 	get.mockResolvedValue([]);
 	render(ConnectAgentBanner);
@@ -35,13 +53,14 @@ it('invites a user without agents and opens the Coding Agents popup', async () =
 it('turns into a quiet confirmation once an agent is connected', async () => {
 	get.mockResolvedValue([cursor]);
 	render(ConnectAgentBanner);
-	expect(await screen.findByText('Connected: Cursor.')).toBeTruthy();
-	expect(screen.getByRole('button', { name: 'Connect another agent' })).toBeTruthy();
+	expect(await screen.findByText('Signed in with Cursor.')).toBeTruthy();
+	expect(screen.getByRole('button', { name: 'Manage connections' })).toBeTruthy();
 	expect(screen.queryByText("Haven't connected your coding agent yet?")).toBeNull();
 });
 
-it('shows the invitation when the connection list cannot be read', async () => {
+it('keeps setup reachable when the connection list cannot be read', async () => {
 	get.mockRejectedValue(new Error('offline'));
 	render(ConnectAgentBanner);
 	expect(await screen.findByRole('button', { name: 'Connect agent' })).toBeTruthy();
+	expect(screen.getByRole('status').textContent).toContain('Can’t check the connection');
 });

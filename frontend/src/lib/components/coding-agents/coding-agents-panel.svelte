@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
+	import { SvelteMap } from 'svelte/reactivity';
 	import { ArrowUpRight, ChevronDown, Plug, Plus, Trash2 } from '@lucide/svelte';
 	import { toast } from 'svelte-sonner';
 	import { Button } from '$lib/components/ui/button';
@@ -26,7 +27,7 @@
 		type AgentConnection,
 		type AgentToolId
 	} from '$lib/utils/agent-connect';
-	import { formatRelativeTimeAgo } from '$lib/utils/formatters';
+	import { formatDateTime, formatRelativeTimeAgo } from '$lib/utils/formatters';
 	import { getErrorMessage } from '$lib/utils/errors';
 	import { cn } from '$lib/utils';
 	import * as m from '$lib/paraglide/messages';
@@ -61,6 +62,15 @@
 	);
 
 	const connections = $derived(codingAgents.connections);
+	const logins = $derived.by(() => {
+		const names = connections.map(agentConnectionName);
+		const counts = new SvelteMap<string, number>();
+		for (const name of names) counts.set(name, (counts.get(name) ?? 0) + 1);
+		return connections.map((connection, i) => ({
+			connection,
+			name: counts.get(names[i]) === 1 ? names[i] : `${names[i]} · ${connection.id.slice(0, 8)}`
+		}));
+	});
 	const showSetup = $derived(adding || connections.length === 0);
 
 	let removingId = $state('');
@@ -123,7 +133,8 @@
 
 {#snippet withCode(text: string)}
 	{#each text.split('`') as part, i (i)}{#if i % 2}<code
-				class="rounded bg-muted px-1 py-0.5 font-mono text-[13px] whitespace-nowrap">{part}</code
+				class="inline-block max-w-full rounded bg-muted px-1 py-0.5 font-mono text-[13px] [overflow-wrap:anywhere]"
+				>{part}</code
 			>{:else}{part}{/if}{/each}
 {/snippet}
 
@@ -135,8 +146,8 @@
 {/snippet}
 
 {#snippet copyBlock(title: string, value: string, action: string)}
-	<div class="flex min-h-8 items-start justify-between gap-3">
-		<h3 class="flex gap-2.5 pt-1 font-medium">
+	<div class="flex min-h-8 flex-wrap items-start justify-between gap-2">
+		<h3 class="flex min-w-0 flex-[1_1_10rem] gap-2.5 pt-1 font-medium">
 			{@render step(1)}<span>{@render withCode(title)}</span>
 		</h3>
 		<CopyButton
@@ -168,7 +179,7 @@
 	{/if}
 {/snippet}
 
-<div class="min-w-0 text-sm" data-testid="coding-agents-panel">
+<div class="@container min-w-0 text-sm [overflow-wrap:anywhere]" data-testid="coding-agents-panel">
 	<div class="flex items-start gap-3 pr-8">
 		<span class="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
 			<McpIcon class="size-5" />
@@ -185,8 +196,7 @@
 
 	{#if connections.length}
 		<ul class="mt-4 divide-y rounded-lg border">
-			{#each connections as connection (connection.id)}
-				{@const name = agentConnectionName(connection)}
+			{#each logins as { connection, name } (connection.id)}
 				{@const time = formatRelativeTimeAgo(connection.lastActiveAt)}
 				<li class="px-3 py-2.5">
 					{#if removingId === connection.id}
@@ -197,7 +207,7 @@
 						{#if removeError}
 							<p class="mt-1 text-destructive" role="alert">{removeError}</p>
 						{/if}
-						<div class="mt-2.5 flex justify-end gap-2">
+						<div class="mt-2.5 flex flex-wrap justify-end gap-2">
 							<Button variant="outline" size="sm" onclick={() => (removingId = '')}>
 								{m.shell_cancel()}
 							</Button>
@@ -216,16 +226,21 @@
 						<div class="flex items-center gap-3">
 							{@render logo(agentConnectionTool(connection))}
 							<div class="min-w-0 flex-1">
-								<p class="flex items-center gap-2.5 font-medium">
-									<span class="truncate">{name}</span>
-									<span
-										class="flex shrink-0 items-center gap-1.5 text-[13px] text-green-700 dark:text-green-400"
-									>
-										<span class="size-2 rounded-full bg-green-500" aria-hidden="true"></span>
-										{m.conn_agent_connected()}
-									</span>
+								<p class="flex flex-wrap items-center gap-x-2.5 font-medium">
+									<span>{name}</span>
+									{#if !codingAgents.unavailable}
+										<span
+											class="flex shrink-0 items-center gap-1.5 text-[13px] text-green-700 dark:text-green-400"
+										>
+											<span class="size-2 rounded-full bg-green-500" aria-hidden="true"></span>
+											{m.conn_agent_connected()}
+										</span>
+									{/if}
 								</p>
-								<p class="text-[13px] text-pretty text-muted-foreground">
+								<p
+									class="text-[13px] text-pretty text-muted-foreground"
+									title={formatDateTime(connection.lastActiveAt)}
+								>
 									{connection.scope === 'traceway:write'
 										? m.conn_agent_used_write({ time })
 										: m.conn_agent_used_read({ time })}
@@ -248,6 +263,9 @@
 				</li>
 			{/each}
 		</ul>
+		{#if codingAgents.unavailable && !showSetup}
+			<p class="mt-2 text-muted-foreground" role="status">{m.conn_agent_status_unavailable()}</p>
+		{/if}
 	{/if}
 
 	{#if !showSetup}
@@ -261,7 +279,7 @@
 		</Button>
 	{:else}
 		<div
-			class="mt-4 grid grid-cols-3 gap-1.5 min-[480px]:grid-cols-6"
+			class="mt-4 grid grid-cols-3 gap-1.5 @min-[30rem]:grid-cols-6"
 			role="radiogroup"
 			aria-label={m.conn_agent_tools_label()}
 		>
@@ -284,7 +302,12 @@
 			{/each}
 		</div>
 
-		<ol class="mt-4 space-y-3">
+		<p class="mt-3 text-[13px] font-medium text-muted-foreground">
+			{inFolder && project
+				? m.conn_agent_scope_folder({ project: project.name })
+				: m.conn_agent_scope_all()}
+		</p>
+		<ol class="mt-2 space-y-3">
 			<li>
 				{#if asPrompt}
 					{@render copyBlock(
@@ -297,13 +320,18 @@
 				{:else if setup.code && setup.copyLabel}
 					{@render copyBlock(setup.title, setup.code, setup.copyLabel)}
 				{:else if setup.link}
-					<div class="flex items-center justify-between gap-3">
+					<div class="flex flex-wrap items-center justify-between gap-2">
 						<h3 class="flex gap-2.5 font-medium">{@render step(1)}{setup.title}</h3>
 						<Button href={setup.link.href} size="sm" class="gap-1.5">
 							{setup.link.label}
 							<ArrowUpRight class="size-4" aria-hidden="true" />
 						</Button>
 					</div>
+				{/if}
+				{#if !asPrompt}
+					<p class="mt-2 text-[13px] text-pretty text-muted-foreground">
+						{@render withCode(setup.hint)}
+					</p>
 				{/if}
 			</li>
 			<li class="flex gap-2.5">

@@ -118,6 +118,7 @@ export type AgentSetup = {
 	code?: string;
 	copyLabel?: string;
 	link?: { href: string; label: string };
+	hint: string;
 	approve: string;
 	note?: string;
 	/** Carries everything the agent needs to set itself up, so it has nothing to fetch. */
@@ -131,67 +132,82 @@ export function agentSetup(tool: AgentToolId, mcpUrl: string, folderProject?: st
 	const project = folderProject ?? '';
 	const inFolder = folderProject !== undefined;
 	const button = m.auth_oauth_finish_in_browser();
-	const runTitle = inFolder
-		? m.conn_agent_add_terminal_folder({ project })
-		: m.conn_agent_add_terminal();
-
-	// A file the tool reads only inside the folder, which a team can commit.
-	const file = (path: string, code: string, approve: string, prompt: string, note?: string) => ({
+	const prompt = (steps: string) =>
+		[
+			inFolder ? m.conn_agent_prompt_folder() : m.conn_agent_prompt_global(),
+			m.conn_agent_prompt_check(),
+			steps,
+			m.conn_agent_prompt_verify()
+		].join('\n');
+	const terminal = (code: string, login: string, steps: string, note?: string): AgentSetup => ({
+		title: inFolder ? m.conn_agent_add_terminal_folder({ project }) : m.conn_agent_add_terminal(),
+		code,
+		copyLabel: m.conn_agent_copy_command(),
+		hint: [
+			tool === 'opencode' && m.conn_agent_opencode_version(),
+			m.conn_agent_reconnect({ login })
+		]
+			.filter(Boolean)
+			.join(' '),
+		approve:
+			tool === 'codex'
+				? m.conn_agent_approve_codex({ button, login })
+				: m.conn_agent_approve_browser({ button }),
+		note,
+		prompt: prompt(steps)
+	});
+	const file = (
+		path: string,
+		code: string,
+		approve: string,
+		steps: string,
+		note?: string
+	): AgentSetup => ({
 		title: m.conn_agent_add_file_folder({ file: path, project }),
 		code,
 		copyLabel: m.setup_copy(),
+		hint: m.conn_agent_merge(),
 		approve,
 		note: note ?? m.conn_agent_folder_share(),
-		prompt
+		prompt: prompt(steps)
 	});
-	const login = (command: string) => m.conn_agent_approve_run({ command, button });
 
 	switch (tool) {
 		case 'claude-code': {
 			const add = `claude mcp add --transport http ${inFolder ? '' : '--scope user '}traceway "${mcpUrl}"`;
-			return {
-				title: runTitle,
-				code: `${add} && claude mcp login traceway`,
-				copyLabel: m.conn_agent_copy_command(),
-				approve: m.conn_agent_approve_browser({ button }),
-				note: inFolder ? m.conn_agent_folder_share_claude() : undefined,
-				prompt: m.conn_agent_prompt_claude_code({ command: add })
-			};
+			const login = 'claude mcp login traceway';
+			return terminal(
+				`${add} && ${login}`,
+				login,
+				m.conn_agent_prompt_claude_code({ command: add }),
+				inFolder ? m.conn_agent_folder_share_claude() : undefined
+			);
 		}
 		case 'codex': {
-			const add = `codex mcp add traceway --url "${mcpUrl}"`;
-			const signIn = 'codex mcp login traceway';
+			const login = 'codex mcp login traceway';
 			if (!inFolder) {
-				return {
-					title: runTitle,
-					code: add,
-					copyLabel: m.conn_agent_copy_command(),
-					approve: m.conn_agent_approve_codex({ button }),
-					prompt: m.conn_agent_prompt_codex({ command: add })
-				};
+				const add = `codex mcp add traceway --url "${mcpUrl}"`;
+				return terminal(add, login, m.conn_agent_prompt_codex({ command: add }));
 			}
 			const path = '.codex/config.toml';
 			const code = `[mcp_servers.traceway]\nurl = "${mcpUrl}"`;
 			return file(
 				path,
 				code,
-				login(signIn),
-				m.conn_agent_prompt_file({ file: path, config: code, login: signIn }),
+				m.conn_agent_approve_run({ command: login, button }),
+				m.conn_agent_prompt_codex_file({ file: path, config: code }),
 				m.conn_agent_folder_share_codex()
 			);
 		}
 		case 'opencode': {
-			// `opencode mcp add` always writes the global config (checked with 1.19.6).
-			const add = `opencode mcp add traceway --url "${mcpUrl}"`;
-			const signIn = 'opencode mcp auth traceway';
+			const login = 'opencode mcp auth traceway';
 			if (!inFolder) {
-				return {
-					title: runTitle,
-					code: `${add} && ${signIn}`,
-					copyLabel: m.conn_agent_copy_command(),
-					approve: m.conn_agent_approve_browser({ button }),
-					prompt: m.conn_agent_prompt_command({ command: add, login: signIn })
-				};
+				const add = `opencode mcp add traceway --global --url "${mcpUrl}"`;
+				return terminal(
+					`${add} && ${login}`,
+					login,
+					m.conn_agent_prompt_opencode({ command: add })
+				);
 			}
 			const path = 'opencode.json';
 			const code = json({
@@ -201,39 +217,41 @@ export function agentSetup(tool: AgentToolId, mcpUrl: string, folderProject?: st
 			return file(
 				path,
 				code,
-				login(signIn),
-				m.conn_agent_prompt_file({ file: path, config: code, login: signIn })
+				m.conn_agent_approve_run({ command: login, button }),
+				m.conn_agent_prompt_opencode_file({ file: path, config: code }),
+				m.conn_agent_folder_share_opencode()
 			);
 		}
 		case 'cursor': {
 			const code = json({ mcpServers: { traceway: { url: mcpUrl } } });
 			const path = inFolder ? '.cursor/mcp.json' : '~/.cursor/mcp.json';
 			const approve = m.conn_agent_approve_cursor();
-			const prompt = m.conn_agent_prompt_cursor({ file: path, config: code });
-			if (inFolder) return file(path, code, approve, prompt);
+			const steps = m.conn_agent_prompt_cursor({ file: path, config: code });
+			if (inFolder) return file(path, code, m.conn_agent_approve_cursor_folder(), steps);
 			return {
 				title: m.conn_agent_add_to({ tool: 'Cursor' }),
 				link: { href: cursorInstallLink(mcpUrl), label: m.conn_agent_cursor_button() },
+				hint: m.conn_agent_existing(),
 				approve,
-				prompt
+				prompt: prompt(steps)
 			};
 		}
 		case 'vscode': {
 			const path = '.vscode/mcp.json';
-			const approve = m.conn_agent_approve_vscode();
-			const prompt = m.conn_agent_prompt_vscode({
+			const steps = m.conn_agent_prompt_vscode({
 				url: mcpUrl,
 				file: inFolder ? path : m.conn_agent_vscode_user_file()
 			});
 			if (inFolder) {
 				const code = json({ servers: { traceway: { type: 'http', url: mcpUrl } } });
-				return file(path, code, approve, prompt);
+				return file(path, code, m.conn_agent_approve_vscode_folder(), steps);
 			}
 			return {
 				title: m.conn_agent_add_to({ tool: 'VS Code' }),
 				link: { href: vscodeInstallLink(mcpUrl), label: m.conn_agent_vscode_button() },
-				approve,
-				prompt
+				hint: m.conn_agent_existing(),
+				approve: m.conn_agent_approve_vscode(),
+				prompt: prompt(steps)
 			};
 		}
 		case 'other':
@@ -241,16 +259,10 @@ export function agentSetup(tool: AgentToolId, mcpUrl: string, folderProject?: st
 				title: inFolder ? m.conn_agent_add_other_folder({ project }) : m.conn_agent_add_other(),
 				code: mcpUrl,
 				copyLabel: m.conn_agent_copy_url(),
+				hint: m.conn_agent_other_desc(),
 				approve: m.conn_agent_approve_other(),
-				note: __CLOUD_MODE__
-					? m.conn_agent_other_desc()
-					: `${m.conn_agent_other_desc()} ${m.conn_agent_claude_app_public()}`,
-				prompt: m.conn_agent_prompt_other({
-					url: mcpUrl,
-					where: inFolder
-						? m.conn_agent_prompt_where_folder()
-						: m.conn_agent_prompt_where_everywhere()
-				})
+				note: inFolder ? m.conn_agent_other_folder() : m.conn_agent_claude_app(),
+				prompt: prompt(m.conn_agent_prompt_other({ url: mcpUrl }))
 			};
 	}
 }

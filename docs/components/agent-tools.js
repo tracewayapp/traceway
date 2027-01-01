@@ -34,41 +34,47 @@ export const AGENT_TOOLS = [
   { id: "other", name: "Other", icon: null },
 ];
 
-const PROMPT_END = "When I've approved the sign-in, call list_projects and tell me the project names.\nDon't install anything else.";
+const PROMPT_START = "Connect yourself to Traceway with read-only access for all folders.\nCheck existing MCP servers first. Reuse a matching URL in this scope. Otherwise use traceway if free or pick an unused name such as traceway-read. Preserve all existing settings. Use the chosen name throughout. Keep secrets and sign-in links out of chat.";
+const PROMPT_END = "After I approve, call list_projects on that server and tell me the project names. If a restart is needed, tell me how to resume verification. Install nothing else.";
 
 export function agentSetup(id, mcpUrl) {
-  const claudeCode = `claude mcp add --transport http --scope user traceway "${mcpUrl}"`;
-  const codex = `codex mcp add traceway --url "${mcpUrl}"`;
-  const openCode = `opencode mcp add traceway --url "${mcpUrl}"`;
-  const approve = "Approve in the browser window that opens, then select Finish in browser.";
   const followAgent = "Follow your agent’s instructions, then approve in your browser.";
+  const approve = "Check for read-only access and approve in your browser. Select Finish in browser if shown.";
+  const existing = "Already have `traceway`? Reuse it for the same URL. For a different URL, keep it and choose a free name.";
+  const prompt = (steps) => [PROMPT_START, steps, PROMPT_END].join("\n");
+  const terminal = (value, login, steps, tool) => ({
+    step1: {
+      kind: "copy", title: "Run in a terminal to add a new server", value, action: "Copy command", command: true,
+      note: (id === "opencode" ? "On OpenCode 1.x, omit `--global` before running the command. " : "") +
+        "Already have `traceway`? If the URL matches, run only `" + login + "`. If it differs, use a new name in every step.",
+    },
+    approve: id === "codex" ? "If sign-in doesn’t start, run `" + login + "`. Approve read-only access in your browser and select Finish in browser if shown." : approve,
+    prompt: prompt(steps),
+    promptApprove: followAgent,
+    promptTitle: `Paste into ${tool}`,
+  });
   switch (id) {
-    case "claude-code":
-      return {
-        step1: { kind: "copy", title: "Run in your terminal", value: `${claudeCode} && claude mcp login traceway`, action: "Copy command", command: true },
-        approve,
-        prompt: `Connect yourself to Traceway with read-only access.\nRun: ${claudeCode}\nIf a server named traceway already exists, name this one traceway-read instead.\nThen tell me to type /mcp, choose the server and select Authenticate.\n${PROMPT_END}`,
-        promptApprove: "Type `/mcp` in Claude Code, select the new server and choose Authenticate. Approve in your browser.",
-        promptTitle: "Paste into Claude Code",
-      };
-    case "codex":
-      return {
-        step1: { kind: "copy", title: "Run in your terminal", value: codex, action: "Copy command", command: true },
-        approve: `${approve} If it doesn’t open, run \`codex mcp login traceway\`.`,
-        prompt: `Connect yourself to Traceway with read-only access.\nRun: ${codex}\nIf a server named traceway already exists, name this one traceway-read instead.\nIf the sign-in doesn't start, run: codex mcp login traceway\n${PROMPT_END}`,
-        promptApprove: followAgent,
-        promptTitle: "Paste into Codex",
-      };
+    case "claude-code": {
+      const add = `claude mcp add --transport http --scope user traceway "${mcpUrl}"`;
+      const login = "claude mcp login traceway";
+      return terminal(`${add} && ${login}`, login, "Only for a new server, substitute the chosen name in this command and run it.\n" + add + "\nAsk me to open /mcp in Claude Code, select that server and choose Authenticate.", "Claude Code");
+    }
+    case "codex": {
+      const add = `codex mcp add traceway --url "${mcpUrl}"`;
+      return terminal(add, "codex mcp login traceway", "Only for a new server, substitute the chosen name in this command and run it.\n" + add + "\nIf sign-in does not start, run codex mcp login <name> with the chosen name.", "Codex");
+    }
     case "cursor": {
       const config = btoa(JSON.stringify({ url: mcpUrl }));
+      const entry = JSON.stringify({ mcpServers: { traceway: { url: mcpUrl } } }, null, 2);
       return {
         step1: {
           kind: "link",
           label: "Add to Cursor",
           href: `cursor://anysphere.cursor-deeplink/mcp/install?name=traceway&config=${encodeURIComponent(config)}`,
+          note: existing,
         },
-        approve: "Go to Cursor Settings → MCP, select Connect next to traceway and approve in your browser.",
-        prompt: `Connect yourself to Traceway with read-only access.\nAdd this server to ~/.cursor/mcp.json and keep the servers already there:\n${JSON.stringify({ mcpServers: { traceway: { url: mcpUrl } } }, null, 2)}\nThen tell me to click Connect next to traceway in Cursor Settings → MCP.\n${PROMPT_END}`,
+        approve: "Sign in to Cursor and confirm the installation. In Customize (or Cursor Settings → MCP), enable the server and select Connect. Approve in your browser.",
+        prompt: prompt("If needed, merge this entry under the chosen name into ~/.cursor/mcp.json.\n" + entry + "\nAsk me to enable that server and choose Connect in Customize (or Cursor Settings → MCP)."),
         promptApprove: followAgent,
         promptTitle: "Paste into Cursor",
       };
@@ -79,29 +85,23 @@ export function agentSetup(id, mcpUrl) {
           kind: "link",
           label: "Add to VS Code",
           href: `vscode:mcp/install?${encodeURIComponent(JSON.stringify({ name: "traceway", type: "http", url: mcpUrl }))}`,
+          note: existing,
         },
-        approve: "Start the server when prompted, then approve in your browser.",
-        prompt: `Connect yourself to Traceway with read-only access.\nAdd an HTTP MCP server named traceway at ${mcpUrl} to the mcp.json of my VS Code user profile and keep the servers already there.\nThen tell me to start it and approve the sign-in.\n${PROMPT_END}`,
+        approve: "Select Install in the preview, then Allow and approve in your browser. If needed, open MCP: List Servers in the Command Palette, select the local server and choose Start Server.",
+        prompt: prompt("If needed, add an HTTP server at " + mcpUrl + " under the chosen name in the servers map in the mcp.json of my VS Code user profile.\nAsk me to run MCP: List Servers in the Command Palette, select that server, choose Start Server and allow sign-in."),
         promptApprove: followAgent,
         promptTitle: "Paste into VS Code",
       };
-    case "opencode":
-      return {
-        step1: { kind: "copy", title: "Run in your terminal", value: `${openCode} && opencode mcp auth traceway`, action: "Copy command", command: true },
-        approve,
-        prompt: `Connect yourself to Traceway with read-only access.\nRun: ${openCode}\nIf a server named traceway already exists, name this one traceway-read instead.\nThen tell me to run this in a terminal and approve the sign-in: opencode mcp auth traceway\nWhen I've done that, tell me to restart you and ask you to call list_projects.\nDon't install anything else.`,
-        promptApprove: followAgent,
-        promptTitle: "Paste into OpenCode",
-      };
+    case "opencode": {
+      const add = `opencode mcp add traceway --global --url "${mcpUrl}"`;
+      const login = "opencode mcp auth traceway";
+      return terminal(`${add} && ${login}`, login, "Only for a new server, check opencode --version and run this command with the chosen name. Omit --global on 1.x and keep it on 2.x.\n" + add + "\nAsk me to run opencode mcp auth <name> in a terminal with the chosen name.", "OpenCode");
+    }
     case "claude-app":
       return {
         step1: {
-          kind: "copy",
-          title: "Connector URL",
-          value: mcpUrl,
-          action: "Copy URL",
-          command: false,
-          note: "Paste this URL in Settings → Connectors → Add custom connector.",
+          kind: "copy", title: "Connector URL", value: mcpUrl, action: "Copy URL", command: false,
+          note: "In Claude, choose Connectors → Add → Custom → Web. Enter a URL Claude can reach, then choose Sign in now and Register automatically. This applies to your whole account.",
         },
         approve: "Select Connect, then approve in your browser.",
         prompt: null,
@@ -111,15 +111,11 @@ export function agentSetup(id, mcpUrl) {
     case "other":
       return {
         step1: {
-          kind: "copy",
-          title: "MCP server URL",
-          value: mcpUrl,
-          action: "Copy URL",
-          command: false,
-          note: "Add a remote MCP server with Streamable HTTP and OAuth.",
+          kind: "copy", title: "MCP server URL", value: mcpUrl, action: "Copy URL", command: false,
+          note: "Use Streamable HTTP and OAuth with automatic client registration or a registered client ID.",
         },
         approve: "Select Connect or Sign in, then approve in your browser.",
-        prompt: `Connect yourself to Traceway with read-only access.\nAdd a remote MCP server named traceway at ${mcpUrl} (Streamable HTTP, OAuth sign-in).\nPut it in your global config, so it works in every folder, and keep the servers already there.\nThen tell me how to start the sign-in in this tool.\n${PROMPT_END}`,
+        prompt: prompt("If needed, add a Streamable HTTP MCP server at " + mcpUrl + " with OAuth and automatic client registration. If registration is unavailable, ask for a registered client ID.\nTell me how to sign in to that server."),
         promptApprove: followAgent,
         promptTitle: "Paste into your agent",
       };

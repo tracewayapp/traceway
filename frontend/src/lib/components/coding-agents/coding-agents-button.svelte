@@ -14,7 +14,7 @@
 	const iconMode = $derived(sidebar.state === 'collapsed' && !sidebar.isMobile);
 	const connected = $derived(codingAgents.connections.length > 0);
 	const label = $derived(
-		!codingAgents.loaded
+		!codingAgents.loaded || codingAgents.unavailable
 			? m.shell_nav_coding_agents()
 			: connected
 				? m.shell_coding_agents_connected_aria()
@@ -93,8 +93,7 @@
 			align="start"
 			sideOffset={iconMode ? 10 : 18}
 			collisionPadding={12}
-			class="w-[36rem] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-xl p-5 shadow-xl"
-			style="max-height: var(--bits-popover-content-available-height)"
+			class="relative max-h-[var(--bits-popover-content-available-height)] w-[36rem] max-w-[var(--bits-popover-content-available-width)] overflow-y-auto rounded-xl p-5 shadow-xl"
 		>
 			<CodingAgentsPanel />
 			<Popover.Close

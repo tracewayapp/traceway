@@ -46,7 +46,7 @@ export function mcpUrlFor(address) {
   try {
     const url = new URL(s);
     if (url.protocol !== "http:" && url.protocol !== "https:") return null;
-    const path = url.pathname.replace(/\/+$/, "").replace(/\/api(\/report)?$/, "");
+    const path = url.pathname.replace(/\/+$/, "").replace(/\/(?:api(?:\/report)?|mcp(?:\/write)?)$/, "");
     return `${url.origin}${path}/mcp`;
   } catch {
     return null;
@@ -186,7 +186,7 @@ export function ConnectAgent({ manualHref = "#step-1-add-the-server-to-your-mcp-
 
       <p className="connect-agent-access">
         <Svg size={15}><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" /><path d="m9 12 2 2 4-4" /></Svg>
-        Read-only. Your agent can view errors, logs, traces and metrics.
+        All folders · Read only. Your agent can view errors, logs, traces and metrics.
       </p>
 
       <ol className="connect-agent-steps">
@@ -203,11 +203,9 @@ export function ConnectAgent({ manualHref = "#step-1-add-the-server-to-your-mcp-
               </a>
             </span>
           ) : (
-            <>
-              <CopyBlock {...setup.step1} />
-              {setup.step1.note ? <p className="connect-agent-note">{setup.step1.note}</p> : null}
-            </>
+            <CopyBlock {...setup.step1} />
           )}
+          {!promptMode && <p className="connect-agent-note">{withCode(setup.step1.note)}</p>}
         </li>
         <li className="connect-agent-step-2">
           <span className="connect-agent-num" aria-hidden>2</span>

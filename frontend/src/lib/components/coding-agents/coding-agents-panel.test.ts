@@ -52,7 +52,6 @@ const openAdvanced = () => fireEvent.click(screen.getByRole('button', { name: 'A
 
 beforeEach(() => {
 	vi.useFakeTimers();
-	vi.stubGlobal('__CLOUD_MODE__', false);
 	localStorage.clear();
 	codingAgents.reset();
 	skillAgentState.select('claude');
@@ -70,7 +69,6 @@ beforeEach(() => {
 afterEach(() => {
 	cleanup();
 	vi.useRealTimers();
-	vi.unstubAllGlobals();
 	Reflect.deleteProperty(navigator, 'clipboard');
 	projectsState.setProjects([]);
 	authState.organizations = [];
@@ -81,7 +79,9 @@ it('sets an agent up for every folder unless asked otherwise, without project cr
 	expect(command()).toBe(
 		`claude mcp add --transport http --scope user traceway "${SERVER}" && claude mcp login traceway`
 	);
-	expect(container.textContent).not.toMatch(/secret|p-shop|folder/);
+	expect(container.textContent).not.toMatch(/secret|p-shop/);
+	expect(screen.getByText('All folders · Read only')).toBeTruthy();
+	expect(screen.getByText('claude mcp login traceway')).toBeTruthy();
 	expect(screen.getAllByRole('listitem')).toHaveLength(2);
 
 	await fireEvent.click(screen.getByTitle('Copy command'));
@@ -102,7 +102,7 @@ it('offers every agent and shares the choice with the skill picker', async () =>
 	expect(command()).toBe(`codex mcp add traceway --url "${SERVER}"`);
 	await pick('OpenCode');
 	expect(command()).toBe(
-		`opencode mcp add traceway --url "${SERVER}" && opencode mcp auth traceway`
+		`opencode mcp add traceway --global --url "${SERVER}" && opencode mcp auth traceway`
 	);
 	expect(skillAgentState.id).toBe('opencode');
 	await pick('Cursor');
@@ -126,6 +126,8 @@ it('limits the setup to one code folder from Advanced', async () => {
 		`claude mcp add --transport http traceway "${SERVER}?project=p-shop" && claude mcp login traceway`
 	);
 	expect(screen.queryByRole('button', { name: 'Project' })).toBeNull();
+	expect(screen.getByText(/Default project is Shop/)).toBeTruthy();
+	expect(screen.getByText(/can still read every project/)).toBeTruthy();
 
 	await pick('Cursor');
 	expect(screen.getAllByRole('listitem')[0].textContent).toContain('.cursor/mcp.json');
@@ -180,8 +182,8 @@ it('shows the agent as soon as it signs in, then offers a question to ask it', a
 	await vi.advanceTimersByTimeAsync(2000);
 	const row = screen.getByRole('listitem');
 	expect(row.textContent).toContain('Claude Code (traceway)');
-	expect(row.textContent).toContain('Connected');
-	expect(row.textContent).toContain('Read-only, last used just now');
+	expect(row.textContent).toContain('Signed in');
+	expect(row.textContent).toContain('Read only · Last sign-in or refresh just now');
 	expect(screen.queryByRole('radio')).toBeNull();
 	await fireEvent.click(screen.getByTitle('Copy question'));
 	expect(writeText).toHaveBeenLastCalledWith('What broke in Shop in the last 24 hours?');
@@ -208,7 +210,8 @@ it('removes an agent after asking, and not again from an answer that was on its 
 	await fireEvent.click(screen.getByRole('button', { name: 'Remove Codex' }));
 	expect(remove).not.toHaveBeenCalled();
 	const row = screen.getAllByRole('listitem')[0];
-	expect(row.textContent).toContain('It loses access to Traceway right away');
+	expect(row.textContent).toContain('keeps the server in your agent’s settings');
+	expect(row.textContent).toContain('15 more minutes');
 
 	const { promise, resolve: answer } = Promise.withResolvers<AgentConnection[]>();
 	get.mockReturnValueOnce(promise);
@@ -224,6 +227,26 @@ it('removes an agent after asking, and not again from an answer that was on its 
 	expect(screen.getAllByRole('listitem').map((li) => li.textContent)).toEqual([
 		expect.stringContaining('Claude Code')
 	]);
+});
+
+it('distinguishes two logins with the same name through removal', async () => {
+	const second = { ...codex, id: 'bca7be72-c688-45e8-bfa6-0d45ae6e15ab' };
+	get.mockResolvedValue([codex, second]);
+	render(CodingAgentsPanel);
+	await vi.advanceTimersByTimeAsync(0);
+	await fireEvent.click(screen.getByRole('button', { name: 'Remove Codex · bca7be72' }));
+	expect(screen.getByText('Remove Codex · bca7be72?')).toBeTruthy();
+	await fireEvent.click(screen.getByRole('button', { name: 'Remove Connection' }));
+	expect(remove).toHaveBeenCalledWith(`/me/agent-connections/${second.id}`);
+	expect(codingAgents.connections).toEqual([codex]);
+});
+
+it('marks a failed refresh even when the last successful read had logins', async () => {
+	get.mockResolvedValueOnce([claude]).mockRejectedValue(new Error('offline'));
+	render(CodingAgentsPanel);
+	await vi.advanceTimersByTimeAsync(2000);
+	expect(screen.getByRole('status').textContent).toContain('Can’t check the connection');
+	expect(screen.queryByText('Signed in')).toBeNull();
 });
 
 it('says so when removing fails, and keeps the agent', async () => {

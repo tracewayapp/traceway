@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 import {
 	AGENT_TOOL_IDS,
 	agentConnectionName,
@@ -62,8 +62,6 @@ describe('install links', () => {
 describe('agentSetup', () => {
 	const url = 'https://traceway.example.org/team/mcp';
 	const folderUrl = agentProjectMcpUrl(url, 'p-1');
-	beforeEach(() => vi.stubGlobal('__CLOUD_MODE__', false));
-	afterEach(() => vi.unstubAllGlobals());
 
 	it.each(AGENT_TOOL_IDS)('gives %s the read endpoint, both ways and in both scopes', (tool) => {
 		for (const [address, project] of [
@@ -79,10 +77,49 @@ describe('agentSetup', () => {
 			}
 			expect(setup.prompt).toContain(address);
 			expect(setup.prompt).toContain('read-only');
+			expect(setup.prompt).toContain('Check existing MCP servers first');
+			expect(setup.prompt.indexOf('Check existing MCP servers first')).toBeLessThan(
+				setup.prompt.indexOf(address)
+			);
+			expect(setup.prompt).toContain('Reuse a matching URL');
+			expect(setup.prompt).toContain('unused name');
+			expect(setup.prompt).toContain('Use the chosen name throughout');
 			expect(setup.prompt).toContain('list_projects');
 			expect(setup.prompt + target).not.toMatch(/\/mcp\/write|llm\.txt/);
 			expect(setup.title.includes('Shop code folder')).toBe(project !== undefined);
 		}
+	});
+
+	it('keeps global commands and sign-in instructions consistent on a second setup', () => {
+		for (const [tool, login] of [
+			['claude-code', 'claude mcp login traceway'],
+			['codex', 'codex mcp login traceway'],
+			['opencode', 'opencode mcp auth traceway']
+		] as const) {
+			const setup = agentSetup(tool, url);
+			expect(setup.hint).toContain(login);
+			expect(setup.prompt).not.toContain(login);
+			if (tool !== 'claude-code') {
+				const nameTemplate = login.replace('traceway', '<name>');
+				expect(setup.prompt).toContain(nameTemplate);
+				expect(agentSetup(tool, folderUrl, 'Shop').prompt).toContain(nameTemplate);
+			}
+		}
+		const openCode = agentSetup('opencode', url);
+		expect(openCode.code).toContain(' --global ');
+		expect(openCode.hint).toContain('1.x');
+		expect(openCode.prompt).toContain('Omit --global on 1.x');
+	});
+
+	it('explains which prompts to expect in the editors and the Claude app', () => {
+		expect(agentSetup('cursor', url).approve).toContain('Customize');
+		expect(agentSetup('cursor', folderUrl, 'Shop').approve).not.toContain('installation');
+		expect(agentSetup('vscode', url).approve).toMatch(/Install.*Allow/);
+		expect(agentSetup('vscode', folderUrl, 'Shop').approve).toMatch(
+			/trusted workspace.*List Servers.*Start Server/
+		);
+		expect(agentSetup('other', url).note).toContain('Connectors → Add → Custom → Web');
+		expect(agentSetup('other', folderUrl, 'Shop').note).toContain('account-wide');
 	});
 
 	it('quotes the address in commands, which a shell would otherwise expand at the ?', () => {

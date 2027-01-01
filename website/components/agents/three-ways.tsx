@@ -2,15 +2,16 @@ import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 
 import { CopyButton } from "@/components/agents/copy-button";
+import { claudeCodeCommands } from "@/lib/agent-tools";
 
 // Commands and the "when" lines come from /product/agents (WAYS and its FAQ) and /product/mcp.
 const WAYS = [
   {
     name: "MCP server",
     href: "/product/mcp",
-    command: "claude mcp add --transport http --scope user traceway https://cloud.tracewayapp.com/mcp",
-    after: "# then claude mcp login traceway --no-browser",
-    when: "Your client speaks MCP and you want nothing installed.",
+    command: claudeCodeCommands().connect,
+    after: "# approve read-only access in your browser",
+    when: "Connect a remote MCP client without installing the Traceway CLI.",
     cta: "See the MCP server",
   },
   {

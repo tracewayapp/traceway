@@ -20,7 +20,7 @@ import { SITE_OPEN_GRAPH } from "@/lib/share";
 
 const TITLE = "Traceway for AI Agents · MCP, Skills and CLI";
 const DESCRIPTION =
-  "Give Claude Code, Cursor, Codex or any MCP client your production exceptions, logs, traces and metrics. Connect over MCP, install the Traceway agent skills, or use the CLI. Writes are opt-in and logged.";
+  "Give Claude Code, Cursor, Codex or another compatible MCP client your production exceptions, logs, traces and metrics. Connect over MCP, install the Traceway agent skills, or use the CLI. Writes are opt-in and logged.";
 
 export const metadata: Metadata = {
   title: TITLE,
@@ -97,7 +97,7 @@ export default function AgentsPage() {
                 },
                 {
                   q: "Which agents work with it?",
-                  a: "Claude Code, Cursor, Codex, Copilot and any client that speaks MCP or reads SKILL.md files.",
+                  a: "Claude Code, Cursor, Codex, VS Code and OpenCode can connect directly. Other remote clients need Streamable HTTP and OAuth with client registration or a registered client ID. You can also use a client that reads SKILL.md files with the CLI.",
                 },
                 {
                   q: "Can an agent change anything by default?",
@@ -105,7 +105,7 @@ export default function AgentsPage() {
                 },
                 {
                   q: "How do I connect over MCP from a remote machine or my phone?",
-                  a: "Run claude mcp add, then claude mcp login traceway --no-browser. Open the printed link on any device, check that the page shows your account and the organizations you expect, approve, and paste the redirect URL it shows back into Claude Code. It works the same over SSH and in containers.",
+                  a: "Once the server is configured in Claude Code, run claude mcp login traceway --no-browser in the remote terminal. Open the printed link on any device, check the account and organizations, approve, and paste the redirect URL back into Claude Code.",
                 },
                 {
                   q: "Does it work on a self-hosted instance?",

@@ -35,10 +35,17 @@ cannot sign in to MCP or the CLI.
 ## Connect over MCP (recommended)
 
 Traceway already hosts a read-only server at `https://cloud.tracewayapp.com/mcp`.
-Use Streamable HTTP with OAuth. Follow the steps for the user's client.
+Use Streamable HTTP and OAuth with PKCE and dynamic client registration
+or an existing client ID registered with Traceway. Check the existing
+servers before adding anything. Reuse an exact match in the requested
+scope and substitute the chosen name throughout the examples below.
+Use the global configuration unless the user asks for one folder.
+For a default project, append ?project=<project-id> to the MCP URL.
+This keeps every authorized project readable.
 
 Claude Code
-  claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp
+  claude mcp add --transport http --scope user traceway "https://cloud.tracewayapp.com/mcp"
+  For one folder, omit --scope user and run the command in that folder.
   In Claude Code, open /mcp, select traceway and choose Authenticate.
   Or have the user run this in an interactive terminal and paste the
   redirect URL there when prompted.
@@ -46,20 +53,37 @@ Claude Code
   claude mcp login traceway --no-browser
 
 Codex CLI
-  codex mcp add traceway --url https://cloud.tracewayapp.com/mcp
-  If sign-in doesn't start, run `codex mcp login traceway`.
+  codex mcp add traceway --url "https://cloud.tracewayapp.com/mcp"
+  For one trusted folder, merge [mcp_servers.traceway] with
+  url = "https://cloud.tracewayapp.com/mcp" into .codex/config.toml instead.
+  If needed, run codex mcp login <name> with the chosen name.
 
 Cursor
-  Merge this entry into .cursor/mcp.json and connect in Cursor's MCP settings.
+  Merge this entry into ~/.cursor/mcp.json (one folder: .cursor/mcp.json).
   {"mcpServers":{"traceway":{"url":"https://cloud.tracewayapp.com/mcp"}}}
+  Have the user enable the server and connect in Customize or Cursor Settings → MCP.
+
+VS Code
+  Merge this entry into the user's mcp.json (one trusted folder: .vscode/mcp.json).
+  {"servers":{"traceway":{"type":"http","url":"https://cloud.tracewayapp.com/mcp"}}}
+  Use MCP: List Servers in the Command Palette, select the local server,
+  choose Start Server, then Allow.
 
 OpenCode
-  opencode mcp add traceway --url https://cloud.tracewayapp.com/mcp
-  opencode mcp auth traceway
+  Check opencode --version. Omit --global on 1.x and keep it on 2.x.
+  opencode mcp add traceway --global --url "https://cloud.tracewayapp.com/mcp"
+  For one folder, merge the server into opencode.json, under mcp.servers
+  if that section exists, otherwise under mcp.
+  {"mcp":{"traceway":{"type":"remote","url":"https://cloud.tracewayapp.com/mcp"}}}
+  Run opencode mcp auth <name> with the chosen name.
+
+Claude app
+  Use Connectors → Add → Custom → Web and a URL reachable from Claude.
+  Choose Sign in now and Register automatically. This applies account-wide.
 
 Other clients
-  Add a remote server named "traceway" at https://cloud.tracewayapp.com/mcp
-  and select the client's sign-in action.
+  Add a remote server at https://cloud.tracewayapp.com/mcp and select the
+  client's sign-in action. Check for folder support before a local setup.
 
 Have the user check the account, organizations and read-only access in the
 browser, then click Approve. If Traceway shows a redirect URL, the user can

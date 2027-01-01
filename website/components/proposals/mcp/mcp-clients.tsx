@@ -34,8 +34,8 @@ export function McpClients() {
                 letterSpacing: "-0.025em",
               }}
             >
-              Any client that speaks MCP connects, over streamable HTTP with a
-              browser login or over stdio with the CLI.
+              Connect over Streamable HTTP with OAuth, or run the Traceway CLI
+              locally over stdio.
             </p>
             <div className="mt-6">
               <Link

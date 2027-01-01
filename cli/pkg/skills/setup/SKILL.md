@@ -22,7 +22,7 @@ Analyze the application first, agree on its Traceway project structure with the 
 
 | Invocation carries | Path |
 |---|---|
-| A project token + url, sometimes with the framework and a source map or symbol upload token (the prompt a project's Connection page copies) | Fast Path for a single component, otherwise Steps 1-2, then integrate against the existing project. The user chose to paste these values: write each one straight into its untracked env file or tell the user which CI secret to create, under the names in "Where the token comes from" of the platform file, and never repeat a value back |
+| A project token + url, sometimes with the framework and a source map or symbol upload token (the prompt a project's SDK Setup page copies) | Fast Path for a single component, otherwise Steps 1-2, then integrate against the existing project. The user chose to paste these values: write each one straight into its untracked env file or tell the user which CI secret to create, under the names in "Where the token comes from" of the platform file, and never repeat a value back |
 | A setup token (`tws_`) + url | Steps 1-2, then Step 3 from "Write the plan file" (3b) |
 | No token | Steps 1-2, then Step 3 from the top |
 | Words naming one part of the codebase (`track ai use`, `instrument the background jobs`, `only apps/worker`), with or without a token | "Scoped Runs" below; the token rows above still decide how the credential is obtained |
@@ -110,7 +110,7 @@ Explain these default boundaries:
 | **Mobile app** | One separate project per independently released application, using **Flutter**, **React Native**, **Android**, or **iOS** | Mobile errors, crashes and hangs, sessions, wireframe replay, logs, app performance metrics, and build symbols or mappings. A single Flutter product targeting Android and iOS normally uses one project; separate native apps use separate projects. |
 | **Full-stack JS app** | Two projects when its server runs in production | Server-side work goes to the OpenTelemetry backend project; browser-side work goes to the browser project. |
 
-The dashboard's framework picker offers exactly these nine options: OpenTelemetry for every backend, React / Svelte / Vue.js / jQuery for browsers, and Flutter / React Native / Android / iOS for mobile. There is no Gin, Django, Laravel, Next.js, Remix, or plain-JavaScript entry, and none is needed. A Next.js or Remix browser project selects **React**, and its server side selects **OpenTelemetry** like any other backend. A plain-JavaScript browser app (`@tracewayapp/frontend` with no wrapper) selects the closest browser option; the four behave the same in Traceway and differ only in the Connection page snippet. The framework-specific setup for a backend lives on the project's Connection page, which asks for the language and web framework after the project exists.
+The dashboard's framework picker offers exactly these nine options: OpenTelemetry for every backend, React / Svelte / Vue.js / jQuery for browsers, and Flutter / React Native / Android / iOS for mobile. There is no Gin, Django, Laravel, Next.js, Remix, or plain-JavaScript entry, and none is needed. A Next.js or Remix browser project selects **React**, and its server side selects **OpenTelemetry** like any other backend. A plain-JavaScript browser app (`@tracewayapp/frontend` with no wrapper) selects the closest browser option; the four behave the same in Traceway and differ only in the SDK Setup page snippet. The framework-specific setup for a backend lives on the project's SDK Setup page, which asks for the language and web framework after the project exists.
 
 Do not create one project per backend process by default. Keeping the API, workers, AI calls, and server metrics together preserves their operational context and distributed traces. Split backend projects only for a real product, ownership, access-control, compliance, or data-isolation boundary.
 
@@ -125,7 +125,7 @@ Ask the user to confirm only what the repository cannot establish safely:
 Each confirmed row must also settle what Step 3's plan file needs:
 
 - The **framework value**, one of the nine: `opentelemetry`, `react`, `svelte`, `vuejs`, `jquery`, `flutter`, `react-native`, `android`, `ios`.
-- The **env wiring**: which untracked file holds the project token (`envFile`) and under which name (`envVar`). The browser, Flutter, Android, iOS and React Native SDKs and the OTLP exporter take the bare token; there is no connection string to compose. Use the names the dashboard's Connection page uses, so a value copied from there matches:
+- The **env wiring**: which untracked file holds the project token (`envFile`) and under which name (`envVar`). The browser, Flutter, Android, iOS and React Native SDKs and the OTLP exporter take the bare token; there is no connection string to compose. Use the names the dashboard's SDK Setup page uses, so a value copied from there matches:
 
   | Project | `envFile` | `envVar` | The app reads it through |
   |---|---|---|---|
@@ -141,7 +141,7 @@ Each confirmed row must also settle what Step 3's plan file needs:
   On a server other than Traceway Cloud the apply step also writes the server URL into the same file, under `urlEnvVar` (default: `envVar` with `TOKEN` replaced by `URL`, so `VITE_TRACEWAY_TOKEN` gets `VITE_TRACEWAY_URL`); on Cloud new files need only the token, and a URL already present in the file is reset to Cloud. Leave `envFormat` out: `"connectionString"` is the deprecated 1.x form (`envVar` holds `<token>@<server>/api/report` and no URL variable is written), kept so old plans still validate and for an app that stays on `@tracewayapp/react-native` 1.x or 2.0.
 - **Upload tokens** belong in CI. The runtime project token sends telemetry. Use the same project's upload token to send JavaScript source maps or mobile symbols.
   - New browser, Flutter, Android and iOS projects get an upload token automatically.
-  - To upload source maps for a Node.js or Next.js backend, open the OpenTelemetry project's **Connection > Manual > Node.js > Source Map Upload**. React Native projects show **Source Map Upload** directly under **Manual**. Select **Generate Upload Token** only if the project has none. Keep the server and browser uploads separate.
+  - To upload source maps for a Node.js or Next.js backend, open the OpenTelemetry project's **SDK Setup > Manual > Node.js > Source Map Upload**. React Native projects show **Source Map Upload** directly under **Manual**. Select **Generate Upload Token** only if the project has none. Keep the server and browser uploads separate.
 
   Set `uploadTokenEnvFile` or `uploadTokenEnvVar` only if a local build step reads an existing token from a file. These fields cannot create a token. Use `TRACEWAY_SOURCEMAP_TOKEN` for JavaScript and `TRACEWAY_UPLOAD_TOKEN` for Flutter, Android and iOS. Never add a public prefix such as `VITE_`.
 
@@ -488,7 +488,7 @@ Zero-code path for OpenRouter users: in OpenRouter Settings -> Observability, ad
 
 ## Step 7: Frontend and Mobile
 
-For a new integration, check the project's **Connection** page for its install command. The browser and React Native examples use the JavaScript SDKs. Flutter, Android and iOS each have a platform SDK. All five take the project token as `token` and default to `https://cloud.tracewayapp.com`. Set `baseUrl` only for a self-hosted server.
+For a new integration, check the project's **SDK Setup** page for its install command. The browser and React Native examples use the JavaScript SDKs. Flutter, Android and iOS each have a platform SDK. All five take the project token as `token` and default to `https://cloud.tracewayapp.com`. Set `baseUrl` only for a self-hosted server.
 
 The SDKs export logs, request spans and performance metrics over OTLP. They send replay to `/api/recordings` and poll for **Data Collection** rules over OpAMP. Keep the production defaults when verifying setup. Errors stream, while breadcrumbs and replay wait on the device until a trigger or capture requests them. Leave `recordAllSessions` off.
 
@@ -498,7 +498,7 @@ For browser RUM, read [rum.md](rum.md): version capabilities, release/environmen
 
 Read the lockfile first. Check the registry with `npm view @tracewayapp/frontend dist-tags --json` and run the same command for the wrapper you need (`@tracewayapp/react`, `vue`, `svelte` or `jquery`).
 
-- For a **new integration**, use the matching stable 2.x packages on the project's Connection page. For example, `npm install @tracewayapp/react` installs the registry's `latest`. Use the plain package name when that tag points to the desired version. The `token` and `baseUrl` options require 2.1.0 or later.
+- For a **new integration**, use the matching stable 2.x packages on the project's SDK Setup page. For example, `npm install @tracewayapp/react` installs the registry's `latest`. Use the plain package name when that tag points to the desired version. The `token` and `baseUrl` options require 2.1.0 or later.
 - For an **existing 2.x app**, stay on 2.x. Move a `2.0.0-beta.N` pin to a stable version for RUM metrics. Check [frontend-js.md](frontend-js.md) before changing a 2.0 app's connection string.
 - For a **1.x app**, use `@1` unless the user requests an upgrade or a feature that requires 2.x, such as RUM metrics, remote rules, trace linking or replay images. Follow the [migration guide](https://docs.tracewayapp.com/client/js-sdk/migration). Never mix major versions.
 - If the registry's tags differ or `latest` still points to 1.x, check `npm view @tracewayapp/frontend@2 version` and the wrapper for a common stable 2.x release. If none is available, explain the limitation. Ask before starting a new project on 1.x.

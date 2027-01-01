@@ -28,7 +28,7 @@ Open **Dashboard** in the project sidebar for a summary of the last 24 hours.
 - **Endpoints** (backend projects): the worst endpoints by impact over 24 hours (Good ones hidden), with Calls, Typical (P50), Slow (P95) and Impact.
 - **Browser and mobile projects** show sessions, the share without errors, errors and recent sessions. The performance tile shows p75 Largest Contentful Paint for browsers or p75 cold start time for Flutter, Android and iOS. The React Native SDK doesn't report cold start time.
 - **Issues**: the 10 latest issues in 24 hours, messages excluded.
-- **Connect Your Application** appears for projects with no data during the organization's first 72 hours. After sending data, select **Check Again**. The steps remain available under **Connection**.
+- **Connect Your Application** appears for projects with no data during the organization's first 72 hours. After sending data, select **Check Again**. The steps remain available under **SDK Setup**.
 
 For the first project, choose **Set Up Projects** on the empty dashboard (`/setup`). To add projects to an existing organization, use `/setup?mode=add` or **Add Projects with Your Agent** on `/organization/projects`. Setup links include `organizationId` when an organization is already selected.
 
@@ -71,7 +71,7 @@ Choose how to connect the current project.
 
 Use the bundler's public prefix for browser variables, `--dart-define-from-file` for Flutter, `local.properties` and `buildConfigField` for Android, or `Traceway.xcconfig` and `Info.plist` for iOS. Expo uses `EXPO_PUBLIC_` in `.env.local`. React Native replay requires a rebuilt app and, with Expo, a development build.
 
-For source maps, open **Connection > Manual**. Select **Node.js** in an OpenTelemetry project to reveal **Source Map Upload**. Browser and React Native projects show that card directly. Flutter, Android and iOS use **Symbol Upload**.
+For source maps, open **SDK Setup > Manual**. Select **Node.js** in an OpenTelemetry project to reveal **Source Map Upload**. Browser and React Native projects show that card directly. Flutter, Android and iOS use **Symbol Upload**.
 
 New browser, Flutter, Android and iOS projects already have an upload token. If the project has none, select **Generate Upload Token**. Store it in CI. Regenerating it invalidates the previous one. Read-only members cannot see or generate it.
 

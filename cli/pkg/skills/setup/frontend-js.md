@@ -4,7 +4,7 @@ Browser apps use the Traceway browser SDK, `@tracewayapp/frontend`, directly or 
 
 ## Choose the version
 
-- For a **new integration**, check the registry as described in Step 7 of SKILL.md. Install the stable 2.x package for the framework on the project's **Connection** page.
+- For a **new integration**, check the registry as described in Step 7 of SKILL.md. Install the stable 2.x package for the framework on the project's **SDK Setup** page.
 - **An app on 2.x**: update it within 2.x. The start options `token` and `baseUrl` need 2.1.0 or later. An app on 2.0.x starts with a connection string until it is upgraded (see "Upgrading from 2.0").
 - **An app on 1.x** (older projects): keep it on 1.x unless the user asks to move. See "Older projects: 1.x" at the end. Moving to 2.x is a migration, not a version bump: https://docs.tracewayapp.com/client/js-sdk/migration.
 
@@ -26,7 +26,7 @@ npm install @tracewayapp/react   # or frontend, vue, svelte, jquery
 
 Each wrapper depends on the exact `@tracewayapp/frontend` version it was released with and re-exports its whole API (everything except `init` and the client class). Do not add a separate `@tracewayapp/frontend` dependency next to a wrapper. Use the repository's package manager and update the lockfile.
 
-The Traceway project's framework is `react`, `vuejs`, `svelte` or `jquery`. Next.js and Remix browser apps use `react`. Plain JS has no id of its own: pick the closest one (all four behave the same in Traceway; only the Connection page snippet differs).
+The Traceway project's framework is `react`, `vuejs`, `svelte` or `jquery`. Next.js and Remix browser apps use `react`. Plain JS has no id of its own: pick the closest one (all four behave the same in Traceway; only the SDK Setup page snippet differs).
 
 CDN, no bundler:
 
@@ -41,7 +41,7 @@ jQuery's CDN build is `https://cdn.jsdelivr.net/npm/@tracewayapp/jquery@2/dist/t
 
 ## Initialize
 
-Start the SDK once, in browser code, as early as possible. `token` is the project token. The SDK sends to Traceway Cloud (`https://cloud.tracewayapp.com`) by default; pass `baseUrl` only for a self-hosted server. These snippets are the ones the dashboard's Connection page shows.
+Start the SDK once, in browser code, as early as possible. `token` is the project token. The SDK sends to Traceway Cloud (`https://cloud.tracewayapp.com`) by default; pass `baseUrl` only for a self-hosted server. These snippets are the ones the dashboard's SDK Setup page shows.
 
 Plain JS (`init` takes every option in the same object):
 
@@ -143,7 +143,7 @@ Without a project token or a complete standalone `telemetry` configuration, `ini
 
 ### Where the token comes from
 
-Keep the values in an untracked env file, with the bundler's public prefix. This is what the Connection page and `traceway setup` write:
+Keep the values in an untracked env file, with the bundler's public prefix. This is what the SDK Setup page and `traceway setup` write:
 
 | App | File | Variables |
 |---|---|---|
@@ -285,7 +285,7 @@ The maps go to Traceway Cloud by default; for a self-hosted server add `--url ht
 }
 ```
 
-The file also holds `TRACEWAY_URL` off Cloud, so the same line works on a self-hosted server. On CI, set `TRACEWAY_SOURCEMAP_TOKEN` (and `TRACEWAY_URL` off Cloud) as secrets instead of the file; `.` fails when the file is missing, so a CI step calls `traceway-sourcemaps` directly rather than through this postbuild. The upload token comes from the project's **Connection** page (Source Map Upload card). It is a CI secret: never commit it, never give it a public prefix, keep it apart from the project token. A component-specific CI secret name is fine when the step passes it with `--token`. Self-hosted servers need blob storage (S3 or a persistent volume), or uploaded maps disappear when the container is recreated.
+The file also holds `TRACEWAY_URL` off Cloud, so the same line works on a self-hosted server. On CI, set `TRACEWAY_SOURCEMAP_TOKEN` (and `TRACEWAY_URL` off Cloud) as secrets instead of the file; `.` fails when the file is missing, so a CI step calls `traceway-sourcemaps` directly rather than through this postbuild. The upload token comes from the project's **SDK Setup** page (Source Map Upload card). It is a CI secret: never commit it, never give it a public prefix, keep it apart from the project token. A component-specific CI secret name is fine when the step passes it with `--token`. Self-hosted servers need blob storage (S3 or a persistent volume), or uploaded maps disappear when the container is recreated.
 
 Next.js browser build: the bundler plugin has a webpack entry, not a Turbopack one. Set `productionBrowserSourceMaps: true`, add `TracewayDebugIdsWebpackPlugin` only when `!isServer && !dev`, build with `next build --webpack` (Next.js 16 defaults to Turbopack), confirm client `.js` files contain `//# debugId=`, and upload `.next/static/chunks`.
 

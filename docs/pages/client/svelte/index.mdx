@@ -43,7 +43,7 @@ Call `setupTraceway` in your root layout with the project token:
 PUBLIC_TRACEWAY_TOKEN=YOUR_TOKEN
 ```
 
-The project's **Connection** page in Traceway shows the token. The SDK sends to Traceway Cloud; for a self-hosted server, also pass its address as `baseUrl` (`PUBLIC_TRACEWAY_URL` from `$env/static/public`). Outside SvelteKit, call `setupTraceway` in the root component with `import.meta.env.VITE_TRACEWAY_TOKEN`.
+The project's **SDK Setup** page in Traceway shows the token. The SDK sends to Traceway Cloud; for a self-hosted server, also pass its address as `baseUrl` (`PUBLIC_TRACEWAY_URL` from `$env/static/public`). Outside SvelteKit, call `setupTraceway` in the root component with `import.meta.env.VITE_TRACEWAY_TOKEN`.
 
 `setupTraceway` runs `init()` synchronously, which installs the handlers for uncaught errors and unhandled rejections, instruments `console.*`, `fetch` / XHR, the History API and clicks, and starts the replay recorder. It never throws: with an empty or missing token the app renders as usual, with the SDK off and one console warning that says what is missing.
 

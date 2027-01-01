@@ -55,7 +55,7 @@ OTEL_EXPORTER_OTLP_ENDPOINT=https://cloud.tracewayapp.com/api/otel
 OTEL_EXPORTER_OTLP_HEADERS="Authorization=Bearer your-project-token"
 ```
 
-Your Traceway dashboard includes a **Connection** page with a ready-made config snippet and your project token. Go to **Connection** in the sidebar to grab it.
+Your Traceway dashboard includes an **SDK Setup** page with a ready-made config snippet and your project token. Go to **SDK Setup** in the sidebar to grab it.
 
 > **Do not put `OTEL_PHP_AUTOLOAD_ENABLED` in `.env`.** OpenTelemetry PHP decides whether to start during Composer autoload, which happens before Symfony's Dotenv reads `.env`. The variable is always read too late there. Worse, once Dotenv has loaded it the bundle's own fallback (Step 4) sees it as already set and skips starting the SDK, so every signal silently becomes a no-op. Step 4 shows the two places the flag actually works.
 

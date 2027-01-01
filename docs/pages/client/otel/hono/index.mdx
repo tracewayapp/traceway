@@ -104,7 +104,7 @@ process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 ```
 
-Replace `your-project-token` with your project's token, from the Connection page of your Traceway dashboard. On a self-hosted server, replace `cloud.tracewayapp.com` with its address.
+Replace `your-project-token` with your project's token, from the SDK Setup page of your Traceway dashboard. On a self-hosted server, replace `cloud.tracewayapp.com` with its address.
 
 - Set `serviceName` so you can filter by app. Without it, multiple Node services can appear under `unknown_service:node`.
 - Pass an array to `metricReaders`. The older `metricReader` option prints a deprecation warning.

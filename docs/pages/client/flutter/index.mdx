@@ -95,13 +95,13 @@ void main() {
 }
 ```
 
-The token is on the project's **Connection** page in the dashboard. Keep it out of the source and hand it to the build:
+The token is on the project's **SDK Setup** page in the dashboard. Keep it out of the source and hand it to the build:
 
 ```bash
 flutter run --dart-define=TRACEWAY_TOKEN=YOUR_TOKEN
 ```
 
-Or, as the Connection page shows it, put `TRACEWAY_TOKEN=YOUR_TOKEN` in a `.env` file that stays out of version control, and build with `--dart-define-from-file=.env` (`flutter run --dart-define-from-file=.env`, `flutter build apk --dart-define-from-file=.env`).
+Or, as the SDK Setup page shows it, put `TRACEWAY_TOKEN=YOUR_TOKEN` in a `.env` file that stays out of version control, and build with `--dart-define-from-file=.env` (`flutter run --dart-define-from-file=.env`, `flutter build apk --dart-define-from-file=.env`).
 
 Then attach the navigator observer, so issues, taps and screen metrics name the screen:
 
@@ -939,7 +939,7 @@ Without screen capture the SDK's cost is within the noise of the measurement, me
 
 This SDK does not support Flutter web: it relies on dart:io (`HttpOverrides`, `Platform`, files on disk), which does not exist in a browser, and `TracewayHttpClient` is part of it. In a web build `Traceway.run` prints one line and runs the app without the SDK. For web apps, use the [`@tracewayapp/frontend`](/client/js-sdk) JS SDK, which captures errors and records `fetch` and `XMLHttpRequest` calls automatically; those are what Dart's HTTP clients use in a web build.
 
-Give the web build its own browser project and use that project's token. In the framework picker choose any of the browser frameworks (React, Svelte, Vue.js or jQuery); they differ only in the setup the Connection page shows. Do not reuse the Flutter project's token: a Flutter project's Data Collection rules offer the Flutter SDK's signals, and its dashboard is Flutter Performance, not Web Performance. See [Project Structure](/learn/projects).
+Give the web build its own browser project and use that project's token. In the framework picker choose any of the browser frameworks (React, Svelte, Vue.js or jQuery); they differ only in the setup the SDK Setup page shows. Do not reuse the Flutter project's token: a Flutter project's Data Collection rules offer the Flutter SDK's signals, and its dashboard is Flutter Performance, not Web Performance. See [Project Structure](/learn/projects).
 
 **Add the CDN script to `web/index.html`:**
 

@@ -26,7 +26,7 @@ export const metadata: Metadata = {
 };
 
 const ADD_COMMAND =
-  "claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp";
+  "claude mcp add --transport http --scope user traceway https://cloud.tracewayapp.com/mcp";
 const MCP_DOCS = "https://docs.tracewayapp.com/learn/mcp";
 
 export default function McpPage() {

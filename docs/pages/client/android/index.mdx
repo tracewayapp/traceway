@@ -90,7 +90,7 @@ The library's manifest declares `INTERNET` and `ACCESS_NETWORK_STATE` (which the
 
 ## Quick start
 
-Initialize the SDK from your `Application.onCreate()` with your project's token, from the project's **Connection** page. Every uncaught exception, on every thread, is then captured with the breadcrumbs and the replay of the seconds before it:
+Initialize the SDK from your `Application.onCreate()` with your project's token, from the project's **SDK Setup** page. Every uncaught exception, on every thread, is then captured with the breadcrumbs and the replay of the seconds before it:
 
 ```kotlin
 import android.app.Application
@@ -728,7 +728,7 @@ No Traceway server, account or token is required. `telemetry` must have a shared
 
 | Option                            | Type                                    | Default                          | Description                                                                                                                                                                                                         |
 | --------------------------------- | --------------------------------------- | -------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `token`                           | `String?`                               | none                             | The project token, from the project's Connection page; without one the SDK runs [standalone](#standalone-without-a-traceway-server)                                                                                 |
+| `token`                           | `String?`                               | none                             | The project token, from the project's SDK Setup page; without one the SDK runs [standalone](#standalone-without-a-traceway-server)                                                                                 |
 | `baseUrl`                         | `String?`                               | `https://cloud.tracewayapp.com`  | The Traceway server; set it for a self-hosted one (`https://` is added when there is no scheme)                                                                                                                     |
 | `sampleRate`                      | `Double`                                | `1.0`                            | Share of exceptions and messages that are reported (0.0 to 1.0)                                                                                                                                                     |
 | `debug`                           | `Boolean`                               | `false`                          | Log what the SDK does to Logcat (tag `Traceway`), including why a record was dropped and contained SDK failures                                                                                                     |

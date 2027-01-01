@@ -36,7 +36,7 @@ dependencies {
 
 ## Initialize
 
-Call `Traceway.init` from `Application.onCreate()`. This is the snippet the dashboard's Connection page shows:
+Call `Traceway.init` from `Application.onCreate()`. This is the snippet the dashboard's SDK Setup page shows:
 
 ```kotlin
 import android.app.Application
@@ -116,7 +116,7 @@ The setup plan entry for an Android app (paths are relative to the plan file):
 ```
 
 - `traceway setup` writes `TRACEWAY_TOKEN`. On a server other than Traceway Cloud it also writes `TRACEWAY_URL` (the plan's `urlEnvVar` names another key; `.properties` files also accept dotted keys such as `traceway.token`, whose URL key is then `traceway.url`).
-- The project also gets an upload token. It is written only when the plan names `uploadTokenEnvFile` or `uploadTokenEnvVar` (default key `TRACEWAY_UPLOAD_TOKEN`), for example `"uploadTokenEnvFile": "android/local.properties"`. Otherwise it stays on the project's Connection page.
+- The project also gets an upload token. It is written only when the plan names `uploadTokenEnvFile` or `uploadTokenEnvVar` (default key `TRACEWAY_UPLOAD_TOKEN`), for example `"uploadTokenEnvFile": "android/local.properties"`. Otherwise it stays on the project's SDK Setup page.
 
 A local server (`traceway setup` then writes `TRACEWAY_URL=http://localhost:8082`, the server's own address): run `adb reverse tcp:8082 tcp:8082`, and the emulator or a USB device reaches the host at that same `localhost` address, so the app and the Gradle plugin (which uploads from the host) share the one value. Without it the emulator reaches the host as `10.0.2.2`; put that only into the app's `buildConfigField` (for example in `buildTypes { debug { … } }`), not into `TRACEWAY_URL`, which the plugin reads. Android 9+ blocks plain `http://`: allow it for that host in debug builds only, with `app/src/debug/res/xml/network_security_config.xml`
 
@@ -370,7 +370,7 @@ traceway {
   ```
 
   The task is `upload<Variant>TracewaySymbols`. A project token is rejected with 401. A minified build with no UUID logs one warning at start: its crashes stay obfuscated.
-- The upload token comes from the project's Connection page (Symbol Upload), or `traceway setup` writes it as `TRACEWAY_UPLOAD_TOKEN` when the plan asks. Never commit it.
+- The upload token comes from the project's SDK Setup page (Symbol Upload), or `traceway setup` writes it as `TRACEWAY_UPLOAD_TOKEN` when the plan asks. Never commit it.
 - **Logcat.** The rewrite calls the real `Log` first, then records the line (`log.source = "logcat"`). It needs the SDK 2.1.0 or newer on the runtime classpath; with an older SDK the build warns once per variant and leaves `Log` alone. Calls below `minLevel` stay plain `Log` calls. R8 rules that strip `Log` calls also strip the rewritten ones. Without the plugin only `System.out`/`System.err` and `Traceway.log` are captured; forward Timber lines with `Traceway.log` then.
 - **Without the plugin**, upload by hand and pin the same UUID in `TracewayOptions(proguardUuid = ...)`:
 

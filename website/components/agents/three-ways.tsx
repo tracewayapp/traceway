@@ -8,7 +8,7 @@ const WAYS = [
   {
     name: "MCP server",
     href: "/product/mcp",
-    command: "claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp",
+    command: "claude mcp add --transport http --scope user traceway https://cloud.tracewayapp.com/mcp",
     after: "# then claude mcp login traceway --no-browser",
     when: "Your client speaks MCP and you want nothing installed.",
     cta: "See the MCP server",

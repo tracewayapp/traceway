@@ -63,7 +63,7 @@ export function RemoteLogin() {
               {
                 type: "cmd",
                 content:
-                  "$ claude mcp add --transport http traceway https://cloud.tracewayapp.com/mcp",
+                  "$ claude mcp add --transport http --scope user traceway https://cloud.tracewayapp.com/mcp",
               },
               {
                 type: "cmd",

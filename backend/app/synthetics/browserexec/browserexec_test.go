@@ -1,8 +1,10 @@
 package browserexec
 
 import (
+	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 )
 
 func TestParseReportPassed(t *testing.T) {
@@ -74,6 +76,38 @@ func TestParseReportNoTests(t *testing.T) {
 	}
 	if !strings.Contains(summary.errorMsg, "SyntaxError") {
 		t.Errorf("expected the top-level error surfaced, got %q", summary.errorMsg)
+	}
+}
+
+// Postgres rejects invalid UTF-8, so a split character would fail the insert
+// of the incident and roll back the whole run.
+func TestErrorMessageTruncationKeepsValidUTF8(t *testing.T) {
+	long := "x" + strings.Repeat("é", 1500)
+	want := "x" + strings.Repeat("é", 999)
+	message, err := json.Marshal(long)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for name, report := range map[string]string{
+		"test error":   `{"suites": [{"specs": [{"title": "t", "tests": [{"results": [{"status": "failed", "error": {"message": ` + string(message) + `}}]}]}]}]}`,
+		"report error": `{"errors": [{"message": ` + string(message) + `}]}`,
+	} {
+		summary, err := parseReport([]byte(report))
+		if err != nil {
+			t.Fatalf("%s: parse: %v", name, err)
+		}
+		if !utf8.ValidString(summary.errorMsg) || !strings.HasSuffix(summary.errorMsg, want) {
+			t.Errorf("%s: message ends in %q, valid UTF-8 = %t", name, summary.errorMsg[len(summary.errorMsg)-4:], utf8.ValidString(summary.errorMsg))
+		}
+	}
+
+	if got := firstOutputLines(long, 5); got != want {
+		t.Errorf("long output: message ends in %q, valid UTF-8 = %t", got[len(got)-4:], utf8.ValidString(got))
+	}
+	// Run keeps the last maxOutputBytes of the output, which can start mid-character.
+	if got := firstOutputLines("é failed"[1:], 5); got != " failed" {
+		t.Errorf("output cut at the start: message = %q", got)
 	}
 }
 

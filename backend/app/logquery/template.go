@@ -256,7 +256,7 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 		"int":     toInt,
 		"float64": toFloat,
 		"add":     checkedInteger((*big.Int).Add),
-		"sub":     checkedInteger((*big.Int).Sub),
+		"sub":     func(a, b any) (int64, error) { return checkedInteger((*big.Int).Sub)(a, b) },
 		"mul":     checkedInteger((*big.Int).Mul),
 		"div": func(a, b any) int64 {
 			if toInt(b) == 0 {
@@ -270,17 +270,17 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 			}
 			return toInt(a) % toInt(b)
 		},
-		"addf":  func(a, b any) float64 { return toFloat(a) + toFloat(b) },
-		"subf":  func(a, b any) float64 { return toFloat(a) - toFloat(b) },
-		"mulf":  func(a, b any) float64 { return toFloat(a) * toFloat(b) },
-		"divf":  func(a, b any) float64 { return toFloat(a) / toFloat(b) },
-		"max":   func(a, b any) int64 { return max(toInt(a), toInt(b)) },
-		"min":   func(a, b any) int64 { return min(toInt(a), toInt(b)) },
-		"maxf":  func(a, b any) float64 { return math.Max(toFloat(a), toFloat(b)) },
-		"minf":  func(a, b any) float64 { return math.Min(toFloat(a), toFloat(b)) },
+		"addf":  fold(toFloat, func(a, b float64) float64 { return a + b }),
+		"subf":  fold(toFloat, func(a, b float64) float64 { return a - b }),
+		"mulf":  fold(toFloat, func(a, b float64) float64 { return a * b }),
+		"divf":  fold(toFloat, func(a, b float64) float64 { return a / b }),
+		"max":   fold(toInt, func(a, b int64) int64 { return max(a, b) }),
+		"min":   fold(toInt, func(a, b int64) int64 { return min(a, b) }),
+		"maxf":  fold(toFloat, math.Max),
+		"minf":  fold(toFloat, math.Min),
 		"ceil":  func(a any) float64 { return math.Ceil(toFloat(a)) },
 		"floor": func(a any) float64 { return math.Floor(toFloat(a)) },
-		"round": func(a any) float64 { return math.Round(toFloat(a)) },
+		"round": round,
 
 		"now":             time.Now,
 		"unixEpoch":       func(t time.Time) string { return strconv.FormatInt(t.Unix(), 10) },
@@ -319,14 +319,50 @@ func (f *templateFuncs) funcMap() template.FuncMap {
 	}
 }
 
-func checkedInteger(op func(*big.Int, *big.Int, *big.Int) *big.Int) func(any, any) (int64, error) {
-	return func(a, b any) (int64, error) {
-		v := op(new(big.Int), big.NewInt(toInt(a)), big.NewInt(toInt(b)))
-		if !v.IsInt64() {
-			return 0, errors.New("integer overflow")
+func checkedInteger(op func(*big.Int, *big.Int, *big.Int) *big.Int) func(any, ...any) (int64, error) {
+	return func(first any, rest ...any) (int64, error) {
+		v := big.NewInt(toInt(first))
+		for _, arg := range rest {
+			op(v, v, big.NewInt(toInt(arg)))
+			if !v.IsInt64() {
+				return 0, errors.New("integer overflow")
+			}
 		}
 		return v.Int64(), nil
 	}
+}
+
+func fold[T any](convert func(any) T, op func(T, T) T) func(any, ...any) T {
+	return func(first any, rest ...any) T {
+		v := convert(first)
+		for _, arg := range rest {
+			v = op(v, convert(arg))
+		}
+		return v
+	}
+}
+
+// round takes two optional arguments, as in Loki: the decimal places to keep
+// and the fraction of the last place that rounds up (0.5 when absent).
+func round(a any, opts ...any) float64 {
+	v, places, roundOn := toFloat(a), int64(0), 0.5
+	if len(opts) > 0 {
+		places = max(-308, min(toInt(opts[0]), 308))
+	}
+	if len(opts) > 1 {
+		roundOn = toFloat(opts[1])
+	}
+	pow := math.Pow10(int(places))
+	scaled := math.Abs(v) * pow
+	// From 2^53 a float64 has no fraction left to round.
+	if scaled >= 1<<53 {
+		return v
+	}
+	whole, frac := math.Modf(scaled)
+	if frac > 0 && frac >= roundOn {
+		whole++
+	}
+	return math.Copysign(whole/pow, v)
 }
 
 func boundedString(s string) (string, error) {

@@ -63,7 +63,7 @@ func TestTrustedRouterGateway(t *testing.T) {
 	if gateway != want {
 		t.Fatalf("gateway for %s = %s %s, want TrustedRouter with its default model", gateway.system, gateway.endpoint, gateway.model)
 	}
-	testChat(t, gateway, "", `{"cost_microdollars":1250,"total_cost_microdollars":1250}`)
+	testChat(t, gateway, "", `"usage":{"cost_microdollars":1250,"total_cost_microdollars":1250}`)
 
 	t.Setenv("AIAPI_NETWORK_API_KEY", "aiapi-network-key")
 	t.Setenv("AIAPI_NETWORK_MODEL", "aiapi/custom")
@@ -89,7 +89,7 @@ func TestAIAPIGateway(t *testing.T) {
 	if gateway != want {
 		t.Fatalf("gateway for %s = %s %s, want AI API with its default model", gateway.system, gateway.endpoint, gateway.model)
 	}
-	testChat(t, gateway, "", `{"cost_usd":0.00125}`)
+	testChat(t, gateway, "", `"usage":{"cost_usd":0.00125}`)
 
 	t.Setenv("GMI_API_KEY", "gmi-key")
 	t.Setenv("GMI_MODEL", "gmi/custom")
@@ -116,12 +116,64 @@ func TestGMICloudGateway(t *testing.T) {
 	if gateway != want {
 		t.Fatal("expected GMI Cloud with its default model and test key")
 	}
-	testChat(t, gateway, "traceway devtesting-embedded", `{"cost":0.00125}`)
+	testChat(t, gateway, "traceway devtesting-embedded", `"usage":{"cost":0.00125}`)
 
 	t.Setenv("GMI_MODEL", "gmi/custom")
 	want.model = "gmi/custom"
 	if loadChatGateway() != want {
 		t.Fatal("GMI_MODEL should override only GMI Cloud's model")
+	}
+}
+
+func TestInfronGateway(t *testing.T) {
+	clearChatEnv(t)
+	t.Setenv("GMI_MODEL", "gmi/custom")
+	t.Setenv("INFRON_API_KEY", "infron-key")
+	want := chatGateway{
+		system:   "infron",
+		endpoint: "https://llm.onerouter.pro/v1/chat/completions",
+		apiKey:   "infron-key",
+		model:    "qwen/qwen3.6-plus",
+	}
+	gateway := loadChatGateway()
+	if gateway != want {
+		t.Fatal("expected Infron with its own key and default model")
+	}
+	testChat(t, gateway, "traceway devtesting-embedded", `"usage":{"total_tokens":12},"cost":0.00125`)
+
+	t.Setenv("INFRON_MODEL", "openai/gpt-4o-mini")
+	want.model = "openai/gpt-4o-mini"
+	if loadChatGateway() != want {
+		t.Fatal("INFRON_MODEL should preserve the full model ID")
+	}
+	t.Setenv("GMI_API_KEY", "gmi-key")
+	if g := loadChatGateway(); g.system != "gmicloud" || g.apiKey != "gmi-key" || g.model != "gmi/custom" {
+		t.Fatal("Infron should not replace an existing GMI Cloud configuration")
+	}
+}
+
+func TestInfronCost(t *testing.T) {
+	for _, tt := range []struct {
+		system, body string
+		want         float64
+		present      bool
+	}{
+		{"infron", `{"cost":0}`, 0, true},
+		{"infron", `{"cost":0.002,"usage":{"cost":1}}`, 0.002, true},
+		{"infron", `{"usage":{"total_tokens":12}}`, 0, false},
+		{"infron", `{"cost":null}`, 0, false},
+		{"infron", `{"cost":-1}`, 0, false},
+		{"infron", `{"cost":"unknown"}`, 0, false},
+		{"openrouter", `{"cost":1}`, 0, false},
+		{"openrouter", `{"cost":{"amount":42},"usage":{"cost":0.01}}`, 0.01, true},
+	} {
+		var resp orResponse
+		if err := json.Unmarshal([]byte(tt.body), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if got, ok := resp.totalCost(tt.system); got != tt.want || ok != tt.present {
+			t.Errorf("%s %s: cost = (%g, %t), want (%g, %t)", tt.system, tt.body, got, ok, tt.want, tt.present)
+		}
 	}
 }
 
@@ -175,7 +227,8 @@ func TestChatWithoutKey(t *testing.T) {
 	if w.Code != http.StatusServiceUnavailable || !strings.Contains(w.Body.String(), "HOPSCOTCH_API_KEY") ||
 		!strings.Contains(w.Body.String(), "TRUSTEDROUTER_API_KEY") ||
 		!strings.Contains(w.Body.String(), "AIAPI_NETWORK_API_KEY") ||
-		!strings.Contains(w.Body.String(), "GMI_API_KEY") {
+		!strings.Contains(w.Body.String(), "GMI_API_KEY") ||
+		!strings.Contains(w.Body.String(), "INFRON_API_KEY") {
 		t.Fatalf("missing key response = %d %s", w.Code, w.Body)
 	}
 }
@@ -241,10 +294,10 @@ func TestHopscotchChat(t *testing.T) {
 	if gateway != want {
 		t.Fatal("expected Hopscotch with its default model and test key")
 	}
-	testChat(t, gateway, "traceway devtesting-embedded", `{"cost":0.00125}`)
+	testChat(t, gateway, "traceway devtesting-embedded", `"usage":{"cost":0.00125}`)
 }
 
-func testChat(t *testing.T, gateway chatGateway, wantTitle, usage string) {
+func testChat(t *testing.T, gateway chatGateway, wantTitle, responseFields string) {
 	t.Helper()
 	model := gateway.model
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -258,6 +311,9 @@ func testChat(t *testing.T, gateway chatGateway, wantTitle, usage string) {
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != model || len(req.Tools) == 0 {
 			t.Errorf("expected a chat request with the default model and tools, got model %q, err %v", req.Model, err)
 		}
+		if gateway.system == "infron" && !req.Usage.Include {
+			t.Error("Infron needs usage.include for per-request costs")
+		}
 		wantMaxTokens := 0
 		if gateway.system == "aiapi-network" {
 			wantMaxTokens = 2000
@@ -265,7 +321,7 @@ func testChat(t *testing.T, gateway chatGateway, wantTitle, usage string) {
 		if req.MaxTokens != wantMaxTokens {
 			t.Errorf("%s max_tokens = %d, want %d", gateway.system, req.MaxTokens, wantMaxTokens)
 		}
-		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],"usage":`+usage+`}`)
+		io.WriteString(w, `{"choices":[{"message":{"role":"assistant","content":"hello"},"finish_reason":"stop"}],`+responseFields+`}`)
 	}))
 	defer server.Close()
 	gateway.endpoint = server.URL

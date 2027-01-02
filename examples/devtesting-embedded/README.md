@@ -10,7 +10,7 @@ go run .
 
 Then:
 - App: http://localhost:8080/cdn (no build step) or http://localhost:8080 (requires `cd frontend && npm install && npm run build` first)
-- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `MARTLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `AIGROW_API_KEY`, `HOPSCOTCH_API_KEY`, `OPENROUTER_API_KEY`, `TRUSTEDROUTER_API_KEY`, `AIAPI_NETWORK_API_KEY` or `GMI_API_KEY` in `.env`)
+- AI chat: http://localhost:8080/chat (needs `ORCAROUTER_API_KEY`, `CHEAPER_INFERENCE_API_KEY`, `MARTLLM_API_KEY`, `WORLDROUTER_API_KEY`, `NODECODE_API_KEY`, `ATLARA_API_KEY`, `ATLASCLOUD_API_KEY`, `AIGROW_API_KEY`, `HOPSCOTCH_API_KEY`, `OPENROUTER_API_KEY`, `TRUSTEDROUTER_API_KEY`, `AIAPI_NETWORK_API_KEY`, `GMI_API_KEY` or `INFRON_API_KEY` in `.env`)
 - Dashboard: http://localhost:8082 — login `admin@localhost.com` / `admin`
 
 The demo listens on all network interfaces and does not authenticate chat callers. Run it only on a trusted network or behind an access boundary; anyone who can reach it can use the configured provider key.
@@ -110,11 +110,17 @@ traceway-ios, `tools/wireframe/run.py --dashboard …` in traceway-android).
 # GMI Cloud (https://docs.gmicloud.ai/model-quickstarts/text/deepseek-ai-deepseek-v4-1-flash)
 # GMI_API_KEY=...
 # GMI_MODEL=deepseek-ai/DeepSeek-V4.1-Flash
+
+# Infron (https://infron.ai/docs/frameworks-and-integrations/openai-sdk)
+# INFRON_API_KEY=...
+# INFRON_MODEL=qwen/qwen3.6-plus
 ```
 
 Set one provider API key. If you set more than one, the app uses the first provider in the list above with a key.
 The model settings show each provider's default. To override it, set the matching `_MODEL` variable.
 Restart the app after editing `.env` and check the model at the top of `/chat` before sending a message.
+
+For Infron, use a full model ID with tool support. The demo requests `usage.include` and records the [top-level `cost`](https://infron.ai/docs/observability/billing-tracking) on the span when present. A missing cost leaves the attribute unset.
 
 Use test data. The demo sends messages and tool results to the selected gateway and records prompts and responses in Traceway.
 

@@ -44,6 +44,7 @@ var chatProviders = []struct {
 	{"TRUSTEDROUTER", "trustedrouter", "https://api.trustedrouter.com/v1/chat/completions", "deepseek/deepseek-v4-flash"},
 	{"AIAPI_NETWORK", aiAPINetwork, "https://api.aiapi.network/v1/chat/completions", "deepseek-v4.1-flash"},
 	{"GMI", "gmicloud", "https://api.gmi-serving.com/v1/chat/completions", "deepseek-ai/DeepSeek-V4.1-Flash"},
+	{"INFRON", "infron", "https://llm.onerouter.pro/v1/chat/completions", "qwen/qwen3.6-plus"},
 }
 
 type chatGateway struct {
@@ -133,9 +134,10 @@ type orChoice struct {
 }
 
 type orResponse struct {
-	Id      string     `json:"id"`
-	Model   string     `json:"model"`
-	Choices []orChoice `json:"choices"`
+	Id      string          `json:"id"`
+	Model   string          `json:"model"`
+	Choices []orChoice      `json:"choices"`
+	Cost    json.RawMessage `json:"cost"`
 	Usage   struct {
 		PromptTokens          int64           `json:"prompt_tokens"`
 		CompletionTokens      int64           `json:"completion_tokens"`
@@ -148,6 +150,14 @@ type orResponse struct {
 }
 
 func (r *orResponse) totalCost(system string) (float64, bool) {
+	// Infron reports the final cost outside usage. A missing amount is distinct from a zero charge.
+	if system == "infron" {
+		var cost *float64
+		if err := json.Unmarshal(r.Cost, &cost); err != nil || cost == nil || *cost < 0 {
+			return 0, false
+		}
+		return *cost, true
+	}
 	if micros := r.Usage.TotalCostMicrodollars; system == "trustedrouter" && micros != nil {
 		return float64(*micros) / 1_000_000, true
 	}

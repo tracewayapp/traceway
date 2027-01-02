@@ -68,7 +68,7 @@ func evaluateErrorRateThreshold(ctx context.Context, rule *models.NotificationRu
 		return nil, err
 	}
 
-	if total < int64(cfg.MinRequests) {
+	if total == 0 || total < int64(cfg.MinRequests) {
 		return &EvalResult{Fired: false}, nil
 	}
 
@@ -221,7 +221,7 @@ func evaluateApdexDrop(ctx context.Context, rule *models.NotificationRule, proje
 		return nil, err
 	}
 
-	if total < int64(cfg.MinRequests) {
+	if total == 0 || total < int64(cfg.MinRequests) {
 		return &EvalResult{Fired: false}, nil
 	}
 
@@ -653,7 +653,7 @@ func evaluateEndpointErrorRate(ctx context.Context, rule *models.NotificationRul
 		return nil, err
 	}
 
-	if total < int64(cfg.MinRequests) {
+	if total == 0 || total < int64(cfg.MinRequests) {
 		return &EvalResult{Fired: false}, nil
 	}
 

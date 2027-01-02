@@ -388,6 +388,62 @@ func TestEvaluateTaskFailureRate(t *testing.T) {
 	})
 }
 
+func TestEmptyWindowDoesNotFireRateOrApdexRules(t *testing.T) {
+	setupNotificationsTestDB(t)
+
+	if _, err := db.TelemetryDB.Exec(`CREATE TABLE endpoints_v2 (
+		id TEXT NOT NULL,
+		project_id TEXT NOT NULL,
+		endpoint TEXT NOT NULL DEFAULT '',
+		duration INTEGER NOT NULL DEFAULT 0,
+		status_code INTEGER NOT NULL DEFAULT 0,
+		recorded_at DATETIME NOT NULL
+	)`); err != nil {
+		t.Fatalf("failed to create endpoints_v2 table: %v", err)
+	}
+
+	ctx := context.Background()
+	for _, tc := range []struct {
+		name   string
+		config string
+		eval   func(context.Context, *models.NotificationRule, uuid.UUID) (*EvalResult, error)
+	}{
+		{"error rate without minRequests", `{"thresholdPercent":5,"lookbackMinutes":5}`, evaluateErrorRateThreshold},
+		{"error rate with minRequests 0", `{"thresholdPercent":5,"lookbackMinutes":5,"minRequests":0}`, evaluateErrorRateThreshold},
+		{"endpoint error rate without minRequests", `{"endpoint":"GET /api","thresholdPercent":5,"lookbackMinutes":10}`, evaluateEndpointErrorRate},
+		{"endpoint error rate with minRequests 0", `{"endpoint":"GET /api","thresholdPercent":5,"lookbackMinutes":10,"minRequests":0}`, evaluateEndpointErrorRate},
+		{"apdex without minRequests", `{"thresholdApdex":0.9,"lookbackMinutes":15}`, evaluateApdexDrop},
+		{"apdex with minRequests 0", `{"thresholdApdex":0.9,"lookbackMinutes":15,"minRequests":0}`, evaluateApdexDrop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			projectId := uuid.New()
+			rule := &models.NotificationRule{Config: json.RawMessage(tc.config)}
+			result, err := tc.eval(ctx, rule, projectId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Fired {
+				t.Errorf("fired on an empty window: %+v", result.Message)
+			}
+
+			// A single failed request should be enough when there is no minimum.
+			_, err = db.TelemetryDB.Exec(
+				"INSERT INTO endpoints_v2 (id, project_id, endpoint, status_code, recorded_at) VALUES (?, ?, 'GET /api', 500, ?)",
+				uuid.New().String(), projectId.String(), time.Now().UTC().Add(-time.Minute).Format(time.RFC3339Nano))
+			if err != nil {
+				t.Fatal(err)
+			}
+			result, err = tc.eval(ctx, rule, projectId)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !result.Fired {
+				t.Error("expected alert after one failed request")
+			}
+		})
+	}
+}
+
 func TestExceptionDetails(t *testing.T) {
 	setupNotificationsTestDB(t)
 	for _, column := range []string{"exception_hash", "stack_trace", "attributes", "app_version", "server_name"} {

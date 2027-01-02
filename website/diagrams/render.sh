@@ -3,7 +3,7 @@
 # public/diagrams/. Scenes inline the Traceway brand theme (canonical copy:
 # diagrams/traceway.yaml) so a stock isotopo binary renders them unchanged.
 #
-#   go install github.com/MarkovWangRR/iso-topology/cmd/isotopo@latest
+#   go install github.com/NexusFox88/iso-topology/cmd/isotopo@latest
 #   ./diagrams/render.sh                 # render all
 #   ./diagrams/render.sh mcp-flow        # render one scene
 #
@@ -18,7 +18,7 @@ OUT="$ROOT/public/diagrams"
 mkdir -p "$OUT"
 
 if ! command -v "$ISOTOPO" >/dev/null 2>&1 && [ ! -x "$ISOTOPO" ]; then
-  echo "isotopo not found. Install: go install github.com/MarkovWangRR/iso-topology/cmd/isotopo@latest" >&2
+  echo "isotopo not found. Install: go install github.com/NexusFox88/iso-topology/cmd/isotopo@latest" >&2
   echo "or set ISOTOPO=/path/to/isotopo" >&2
   exit 1
 fi
